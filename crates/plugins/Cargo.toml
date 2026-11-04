@@ -1,0 +1,14 @@
+[package]
+name = "pulsar-plugins"
+version = "0.1.0"
+edition.workspace = true
+repository.workspace = true
+description = "Hosts CLAP instrument plugins (Surge XT and the like) as Pulsar instruments. No Tauri dependency."
+
+[dependencies]
+clack-extensions = { version = "0.2.0", features = ["clack-host", "gui", "log", "state"] }
+clack-host = "0.2.0"
+pulsar-engine = { path = "../engine" }
+serde = { version = "1.0.229", features = ["derive"] }
+# No bundled audio output or process isolation: Pulsar has its own engine.
+vst3-host = { version = "0.10.0", default-features = false }

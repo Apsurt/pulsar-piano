@@ -1,8 +1,19 @@
 <script lang="ts">
   // Pick the instrument and set the volume. Used in sheets and in Settings.
   import Segmented from "./Segmented.svelte";
-  import { chooseInstrument, played, setTouch, setVolume, sound } from "./app.svelte";
-  import { engine } from "./engine";
+  import { chooseInstrument, played, setTouch, setVolume, showError, sound } from "./app.svelte";
+  import { engine, type InstrumentInfo } from "./engine";
+
+  // Plugins (Surge XT and the like) get their own group, after the sounds that come with Pulsar.
+  const sounds = $derived(sound.instruments.filter((i) => i.kind !== "plugin"));
+  const plugins = $derived(sound.instruments.filter((i) => i.kind === "plugin"));
+
+  const kindLabel = (i: InstrumentInfo) =>
+    sound.loading === i.id ? "Loading…" : i.kind === "builtin" ? "Built-in" : i.kind === "plugin" ? "Plugin" : "SoundFont";
+
+  function editPlugin() {
+    engine.openPluginEditor().catch((e) => showError(String(e)));
+  }
 
   const touchHelp = {
     light: "Soft presses come out louder. Good for light keys and weak fingers.",
@@ -13,22 +24,30 @@
 </script>
 
 <div class="panel">
+  {#snippet choice(instrument: InstrumentInfo)}
+    <button
+      role="radio"
+      aria-checked={sound.current === instrument.id}
+      class:on={sound.current === instrument.id}
+      class:loading={sound.loading === instrument.id}
+      disabled={sound.loading !== null && sound.loading !== instrument.id}
+      onclick={() => chooseInstrument(instrument.id)}
+    >
+      <span class="name">{instrument.name}</span>
+      <span class="kind">{kindLabel(instrument)}</span>
+    </button>
+  {/snippet}
   <div class="list" role="radiogroup" aria-label="Instrument">
-    {#each sound.instruments as instrument (instrument.id)}
-      <button
-        role="radio"
-        aria-checked={sound.current === instrument.id}
-        class:on={sound.current === instrument.id}
-        class:loading={sound.loading === instrument.id}
-        disabled={sound.loading !== null && sound.loading !== instrument.id}
-        onclick={() => chooseInstrument(instrument.id)}
-      >
-        <span class="name">{instrument.name}</span>
-        <span class="kind">
-          {sound.loading === instrument.id ? "Loading…" : instrument.kind === "builtin" ? "Built-in" : "SoundFont"}
-        </span>
-      </button>
-    {/each}
+    {#each sounds as instrument (instrument.id)}{@render choice(instrument)}{/each}
+    {#if plugins.length}
+      <span class="group">Plugins</span>
+      {#each plugins as instrument (instrument.id)}
+        {@render choice(instrument)}
+        {#if sound.current === instrument.id && sound.loading === null}
+          <button class="edit" onclick={editPlugin}>Edit sound… <span>(opens {instrument.name})</span></button>
+        {/if}
+      {/each}
+    {/if}
   </div>
   <button class="add" onclick={() => engine.openSoundsFolder()}>Add sounds… <span>(drop .sf2 files in the folder)</span></button>
 
@@ -110,6 +129,28 @@
   }
   .name {
     font-weight: 500;
+  }
+  .group {
+    margin: 8px 2px 0;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--mist);
+  }
+  .list .edit {
+    justify-content: flex-start;
+    gap: 8px;
+    padding: 7px 12px;
+    margin-left: 12px;
+    background: transparent;
+    border-color: var(--line);
+    color: var(--tint);
+    font-size: 13px;
+  }
+  .list .edit span {
+    color: var(--mist);
+    font-size: 12px;
   }
   .kind {
     font-size: 12px;

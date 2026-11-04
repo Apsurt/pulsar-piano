@@ -19,12 +19,27 @@ const MIN_LENGTH: f64 = 1.0 / 32.0;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Track {
     pub name: String,
+    /// What it sounds like; none: the app's sound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<Sound>,
 }
 
 impl Track {
     pub fn new(name: impl Into<String>) -> Self {
-        Self { name: name.into() }
+        Self {
+            name: name.into(),
+            sound: None,
+        }
     }
+}
+
+/// A track's own sound: an instrument as the app lists them (`sf2:…`, `builtin:…`, `clap:…`, `vst3:…`)
+/// and, for Surge XT, one of its patches (by its id, `Factory/Leads/…`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sound {
+    pub instrument: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -38,6 +53,16 @@ pub struct Note {
     /// Index into `Song::tracks`.
     #[serde(default)]
     pub track: usize,
+}
+
+/// A syllable of the lyrics, on a beat. A trailing `-` joins it to the next syllable of the same word.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Lyric {
+    pub beat: f64,
+    pub text: String,
+    /// Starts a new line.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub line: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -68,6 +93,9 @@ pub struct Song {
     pub tracks: Vec<Track>,
     /// Sorted by start, then key.
     pub notes: Vec<Note>,
+    /// Sorted by beat. Songs from before lyrics have none.
+    #[serde(default)]
+    pub lyrics: Vec<Lyric>,
 }
 
 impl Song {
@@ -120,6 +148,7 @@ impl Song {
         }
         self.notes
             .sort_by(|a, b| a.start.total_cmp(&b.start).then(a.key.cmp(&b.key)));
+        self.lyrics.sort_by(|a, b| a.beat.total_cmp(&b.beat));
         self
     }
 
@@ -184,6 +213,7 @@ mod tests {
             tempos,
             time_signatures: vec![],
             tracks: vec![],
+            lyrics: vec![],
             notes: vec![Note {
                 key: 60,
                 start: 4.0,
@@ -237,6 +267,28 @@ mod tests {
     }
 
     #[test]
+    fn keeps_lyrics_sorted_and_compact() {
+        let text = r#"{"version":2,"title":"t","tempos":[],"time_signatures":[],"notes":[],
+            "lyrics":[{"beat":1,"text":"lo"},{"beat":0,"text":"Hel-","line":true}]}"#;
+        let s = Song::from_json(text).unwrap();
+        let words: Vec<_> = s
+            .lyrics
+            .iter()
+            .map(|l| (l.beat, l.text.as_str(), l.line))
+            .collect();
+        assert_eq!(words, vec![(0.0, "Hel-", true), (1.0, "lo", false)]);
+        // `line` is only written when it's set.
+        let saved = serde_json::to_string(&s.lyrics).unwrap();
+        assert_eq!(
+            saved,
+            r#"[{"beat":0.0,"text":"Hel-","line":true},{"beat":1.0,"text":"lo"}]"#
+        );
+        // Older songs have none.
+        let old = r#"{"version":2,"title":"t","tempos":[],"time_signatures":[],"notes":[]}"#;
+        assert!(Song::from_json(old).unwrap().lyrics.is_empty());
+    }
+
+    #[test]
     fn upgrades_hands_to_tracks() {
         let v1 = r#"{"version":1,"title":"t","tempos":[],"time_signatures":[],"notes":[
             {"key":48,"start":0,"length":1,"velocity":80,"hand":"left"},
@@ -256,6 +308,21 @@ mod tests {
         assert_eq!(
             Song::from_json(plain).unwrap().tracks,
             vec![Track::new("Piano")]
+        );
+    }
+
+    #[test]
+    fn tracks_keep_their_sound_and_only_write_it_when_set() {
+        let text = r#"{"version":2,"title":"t","tempos":[],"time_signatures":[],"notes":[],"tracks":[
+            {"name":"Lead","sound":{"instrument":"clap:org.surge-synth-team.surge-xt","patch":"User/Pulsar/Pulsar Lead"}},
+            {"name":"Chords"}]}"#;
+        let s = Song::from_json(text).unwrap();
+        let sound = s.tracks[0].sound.as_ref().unwrap();
+        assert_eq!(sound.patch.as_deref(), Some("User/Pulsar/Pulsar Lead"));
+        assert_eq!(s.tracks[1].sound, None);
+        assert_eq!(
+            serde_json::to_string(&s.tracks[1]).unwrap(),
+            r#"{"name":"Chords"}"#
         );
     }
 }

@@ -46,10 +46,12 @@ type PracticePrefs = {
   accompany: boolean;
   /** Keyboard keys you aren't meant to press make no sound. */
   muteWrong: boolean;
+  /** Show the lyrics of songs that have them. */
+  lyrics: boolean;
 };
 
 function loadPracticePrefs(): PracticePrefs {
-  const defaults: PracticePrefs = { loop: false, leadIn: 2, tracks: {}, heard: {}, accompany: false, muteWrong: false };
+  const defaults: PracticePrefs = { loop: false, leadIn: 2, tracks: {}, heard: {}, accompany: false, muteWrong: false, lyrics: true };
   try {
     return { ...defaults, ...JSON.parse(localStorage.getItem(PRACTICE_PREFS) ?? "{}") };
   } catch {

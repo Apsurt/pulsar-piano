@@ -106,6 +106,7 @@ pub fn from_midi(bytes: &[u8], title: &str) -> Result<Song, String> {
         time_signatures,
         tracks,
         notes,
+        lyrics: Vec::new(),
     }
     .normalized())
 }

@@ -19,8 +19,11 @@
     onagain,
     onkeep,
     onforget,
+    layerOf = () => 0,
   }: {
     practice: Practice;
+    /** The engine layer playing a track (its own sound), for playing the song and your take back. */
+    layerOf?: (track: number) => number;
     takes: Takes;
     /** The pass just played, if any. */
     current: Take | null;
@@ -78,13 +81,23 @@
   let source = $state<Source>("take");
   let playing = $state(false);
   let playhead = $state<number | null>(null);
-  const player = new NotePlayer((key, velocity) => engine.note(key, velocity).catch(() => {}));
+  const player = new NotePlayer((key, velocity, layer) => engine.note(key, velocity, layer).catch(() => {}));
 
   const songNotes = $derived(
-    take ? practice.notes.filter((n) => take.recording.tracks.includes(n.track)).map(({ key, velocity, start, end }) => ({ key, velocity, start, end })) : [],
+    take
+      ? practice.notes
+          .filter((n) => take.recording.tracks.includes(n.track))
+          .map(({ key, velocity, start, end, track }) => ({ key, velocity, start, end, layer: layerOf(track) }))
+      : [],
   );
+  /** Your take, in the sound you played it in: the first of its tracks'. */
+  const takeNotes = $derived.by(() => {
+    if (!take) return [];
+    const layer = layerOf(Math.min(...take.recording.tracks));
+    return take.recording.played.map((n) => ({ ...n, layer }));
+  });
   const notesFor = (s: Source): Playable[] =>
-    s === "take" ? (take?.recording.played ?? []) : s === "song" ? songNotes : [...(take?.recording.played ?? []), ...songNotes];
+    s === "take" ? takeNotes : s === "song" ? songNotes : [...takeNotes, ...songNotes];
   /** From just before the first note to just after the last, in song seconds. */
   const range = $derived.by(() => {
     const all = notesFor("both");

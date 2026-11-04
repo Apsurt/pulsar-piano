@@ -1,5 +1,7 @@
+mod plugins;
 mod settings;
 mod songs;
+mod sounds;
 
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
@@ -57,10 +59,10 @@ struct Control {
 }
 
 #[derive(Clone, Serialize)]
-struct InstrumentState {
-    state: &'static str,
-    instrument: InstrumentInfo,
-    error: Option<String>,
+pub(crate) struct InstrumentState {
+    pub state: &'static str,
+    pub instrument: InstrumentInfo,
+    pub error: Option<String>,
 }
 
 #[tauri::command]
@@ -68,27 +70,41 @@ fn status(pulsar: State<Pulsar>) -> Result<Status, String> {
     Ok(pulsar.engine()?.status())
 }
 
+/// SoundFonts and the built-in synth, then installed plugins (once the scan at start has found them).
 #[tauri::command]
-fn instruments(pulsar: State<Pulsar>) -> Result<Vec<InstrumentInfo>, String> {
-    Ok(pulsar.engine()?.instruments())
+fn instruments(app: AppHandle, pulsar: State<Pulsar>) -> Result<Vec<InstrumentInfo>, String> {
+    let mut list = pulsar.engine()?.instruments();
+    list.extend(plugins::installed(&app).iter().map(plugins::info));
+    Ok(list)
 }
 
 #[tauri::command]
 async fn load_instrument(app: AppHandle, id: String) -> Result<InstrumentInfo, String> {
     let pulsar = app.state::<Pulsar>();
     let engine = pulsar.engine()?.clone();
-    let info = tauri::async_runtime::spawn_blocking(move || engine.load_instrument(&id))
-        .await
-        .map_err(|e| e.to_string())??;
+    let loader = app.clone();
+    let info = tauri::async_runtime::spawn_blocking(move || {
+        if plugins::is_plugin(&id) {
+            plugins::load(&loader, &engine, &id)
+        } else {
+            let info = engine.load_instrument(&id)?;
+            plugins::forget_current(&loader);
+            Ok(info)
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     pulsar.update_settings(|s| s.instrument = Some(info.id.clone()));
     Ok(info)
 }
 
-/// On-screen and computer-keyboard input. Hardware MIDI never comes through here.
+/// On-screen and computer-keyboard input, and notes Pulsar plays itself. Hardware MIDI never comes through
+/// here. With a `layer`, the note plays on that layer's sound (a track's); without, wherever its key is
+/// routed, like the keyboard.
 #[tauri::command]
-fn note(pulsar: State<Pulsar>, key: u8, velocity: u8) -> Result<(), String> {
+fn note(pulsar: State<Pulsar>, key: u8, velocity: u8, layer: Option<u8>) -> Result<(), String> {
     let key = key.min(127);
-    pulsar.engine()?.send(match velocity.min(127) {
+    let event = match velocity.min(127) {
         0 => MidiEvent::NoteOff {
             channel: 0,
             key,
@@ -99,7 +115,12 @@ fn note(pulsar: State<Pulsar>, key: u8, velocity: u8) -> Result<(), String> {
             key,
             velocity,
         },
-    });
+    };
+    let engine = pulsar.engine()?;
+    match layer {
+        Some(layer) => engine.send_to(layer, event),
+        None => engine.send(event),
+    }
     Ok(())
 }
 
@@ -278,15 +299,23 @@ fn forward_events(app: AppHandle, events: Receiver<EngineEvent>) {
     });
 }
 
-/// Loads the last-used instrument, else the first SoundFont, else the built-in synth.
-fn restore_instrument(engine: Arc<Engine>, saved: Option<String>) {
+/// Loads the last-used instrument, else the first SoundFont, else the built-in synth. Meanwhile finds the
+/// installed plugins; if the last instrument was one, it takes over once found.
+fn restore_instrument(app: AppHandle, engine: Arc<Engine>, saved: Option<String>) {
     std::thread::spawn(move || {
         let available = engine.instruments();
         let id = saved
+            .clone()
             .filter(|id| available.iter().any(|i| &i.id == id))
             .or_else(|| available.first().map(|i| i.id.clone()));
         if let Some(id) = id
             && let Err(e) = engine.load_instrument(&id)
+        {
+            eprintln!("could not load {id}: {e}");
+        }
+        plugins::scan(&app);
+        if let Some(id) = saved.filter(|id| plugins::is_plugin(id))
+            && let Err(e) = plugins::load(&app, &engine, &id)
         {
             eprintln!("could not load {id}: {e}");
         }
@@ -316,13 +345,20 @@ pub fn run() {
             std::fs::create_dir_all(&sounds)?;
             let settings_path = data.join("settings.toml");
             let settings = Settings::load(&settings_path);
+            app.manage(plugins::Installed::default());
+            app.manage(sounds::Layers::default());
+            plugins::init(app.handle(), data.join("plugins"));
 
             let engine = Engine::start(sounds).map(|(engine, events)| {
                 let engine = Arc::new(engine);
                 forward_events(app.handle().clone(), events);
                 engine.set_volume_db(settings.volume_db);
                 engine.set_touch(settings.touch);
-                restore_instrument(engine.clone(), settings.instrument.clone());
+                restore_instrument(
+                    app.handle().clone(),
+                    engine.clone(),
+                    settings.instrument.clone(),
+                );
                 engine
             });
             if let Err(e) = &engine {
@@ -346,6 +382,10 @@ pub fn run() {
             set_key_filter,
             set_strips_as_controls,
             open_sounds_folder,
+            plugins::open_plugin_editor,
+            sounds::set_track_sounds,
+            sounds::set_route,
+            sounds::surge_patches,
             check_update,
             install_update,
             songs::list_songs,
@@ -358,6 +398,12 @@ pub fn run() {
             songs::save_song,
             songs::delete_song
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app, event| {
+            // Plugins keep the sound you left them on.
+            if let tauri::RunEvent::Exit = event {
+                plugins::save_all();
+            }
+        });
 }

@@ -107,6 +107,30 @@ impl MidiEvent {
             }
         }
     }
+
+    pub fn channel(self) -> u8 {
+        match self {
+            MidiEvent::NoteOn { channel, .. }
+            | MidiEvent::NoteOff { channel, .. }
+            | MidiEvent::ControlChange { channel, .. }
+            | MidiEvent::ProgramChange { channel, .. }
+            | MidiEvent::ChannelPressure { channel, .. }
+            | MidiEvent::PitchBend { channel, .. } => channel,
+        }
+    }
+
+    /// The same event on another channel (0–15).
+    pub fn with_channel(mut self, to: u8) -> Self {
+        match &mut self {
+            MidiEvent::NoteOn { channel, .. }
+            | MidiEvent::NoteOff { channel, .. }
+            | MidiEvent::ControlChange { channel, .. }
+            | MidiEvent::ProgramChange { channel, .. }
+            | MidiEvent::ChannelPressure { channel, .. }
+            | MidiEvent::PitchBend { channel, .. } => *channel = to & 0x0F,
+        }
+        self
+    }
 }
 
 #[cfg(test)]

@@ -213,3 +213,34 @@ describe("keys that may sound (wrong keys silent)", () => {
     expect(p.soundKeys()).toEqual([64]);
   });
 });
+
+describe("track sounds", () => {
+  it("plays each of Pulsar's notes on its own track, and lets go of a key another track took over", () => {
+    const p = new Practice(song([[60, 0, 2], [60, 1, 1, 1]]), 0);
+    const sent: string[] = [];
+    p.sound = (key, velocity, track) => sent.push(`${key}:${velocity}@${track}`);
+    p.setMode("listen");
+    p.playing = true;
+    run(p, 1.5);
+    expect(sent).toEqual(["60:90@0", "60:0@0", "60:90@1"]);
+    p.playing = false;
+    expect(sent.at(-1)).toBe("60:0@1");
+  });
+
+  it("knows which of your tracks each coming key belongs to", () => {
+    const p = new Practice(song([[60, 0, 1], [48, 0, 1, 1], [62, 1, 1], [43, 1, 1, 2], [64, 9, 1]]), 0);
+    p.setPlayed([0, 1]);
+    expect([...p.keyTracks()]).toEqual([
+      [60, 0],
+      [48, 1],
+      [62, 0],
+      [64, 0],
+    ]);
+    p.playing = true;
+    p.press(60);
+    p.press(48);
+    expect(p.keyTracks().has(60)).toBe(false);
+    p.setMode("listen");
+    expect(p.keyTracks().size).toBe(0);
+  });
+});

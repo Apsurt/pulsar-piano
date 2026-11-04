@@ -11,6 +11,7 @@ use midir::{Ignore, MidiInput, MidiInputConnection};
 use rtrb::{Consumer, Producer};
 use serde::Serialize;
 
+use crate::route::Route;
 use crate::{CC_MODULATION, EngineEvent, Instrument, KeyFilter, MidiEvent, Source, Touch};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -28,6 +29,8 @@ pub(crate) struct InputSettings {
     pub filter: KeyFilter,
     /// Pitch bend and modulation (the touch strips) are app controls rather than sound.
     pub strips: AtomicBool,
+    /// Which sound each key plays.
+    pub route: Route,
 }
 
 impl Default for InputSettings {
@@ -36,24 +39,41 @@ impl Default for InputSettings {
             touch: AtomicU8::new(Touch::default().to_u8()),
             filter: KeyFilter::default(),
             strips: AtomicBool::new(false),
+            route: Route::default(),
         }
     }
 }
 
-/// The single entry point for every event, whatever its source: audio first, then the UI.
-/// Control-port events (transport pads and the like) never make sound.
+/// The single entry point for everything played, whatever its source: audio first (to the sounds its
+/// route picks), then the UI. Control-port events (transport pads and the like) never make sound.
 pub(crate) fn dispatch(
     input: &Mutex<Producer<MidiEvent>>,
     events: &mpsc::Sender<EngineEvent>,
     event: MidiEvent,
     source: Source,
+    route: &Route,
 ) {
     if source != Source::Control
         && let Ok(mut queue) = input.lock()
     {
-        let _ = queue.push(event);
+        route.apply(event, |e| {
+            let _ = queue.push(e);
+        });
     }
     let _ = events.send(EngineEvent::Midi(event, source));
+}
+
+/// Like [`dispatch`], for an event the app sends to one sound itself (a track Pulsar plays).
+pub(crate) fn dispatch_to(
+    input: &Mutex<Producer<MidiEvent>>,
+    events: &mpsc::Sender<EngineEvent>,
+    event: MidiEvent,
+    channel: u8,
+) {
+    if let Ok(mut queue) = input.lock() {
+        let _ = queue.push(event.with_channel(channel));
+    }
+    let _ = events.send(EngineEvent::Midi(event, Source::App));
 }
 
 /// Controllers expose a separate "DAW" port for transport pads and host integration;
@@ -168,7 +188,7 @@ fn connect(
                         return;
                     }
                 }
-                dispatch(&input, &events, event, source);
+                dispatch(&input, &events, event, source, &settings.route);
             }
         },
         (),

@@ -2,10 +2,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Takes } from "./review";
 
-/** A part you can choose to play or leave out: a hand, a melody, an accompaniment. */
-export type Track = { name: string };
+/** A part you can choose to play or leave out: a hand, a melody, an accompaniment. Without a `sound` it
+ *  plays in the app's sound. */
+export type Track = { name: string; sound?: TrackSound };
+/** An instrument as `engine.instruments()` lists it and, for Surge XT, one of its patches (a SurgePatch id). */
+export type TrackSound = { instrument: string; patch?: string };
 /** `track` indexes Song.tracks. */
 export type SongNote = { key: number; start: number; length: number; velocity: number; track: number };
+/** A syllable of the lyrics, on a beat. A trailing `-` joins it to the next one; `line` starts a new line. */
+export type Lyric = { beat: number; text: string; line?: boolean };
 export type Song = {
   version: number;
   title: string;
@@ -15,6 +20,8 @@ export type Song = {
   /** At least one. */
   tracks: Track[];
   notes: SongNote[];
+  /** Sorted by beat; songs from before lyrics have none. */
+  lyrics?: Lyric[];
 };
 export type SongSummary = {
   id: string;
@@ -52,6 +59,7 @@ export function blankSong(): Song {
     time_signatures: [{ beat: 0, numerator: 4, denominator: 4 }],
     tracks: [{ name: "Right hand" }, { name: "Left hand" }],
     notes: [],
+    lyrics: [],
   };
 }
 

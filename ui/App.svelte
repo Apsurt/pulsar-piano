@@ -116,6 +116,7 @@
       engine.onBend((amount) => moveStrip("left", amount)),
       engine.onPedal((isDown) => (live.sustain = played.sustain = isDown)),
       engine.onDevices((devices) => (status.devices = devices)),
+      engine.onInstruments(() => refreshInstruments()),
       engine.onInstrument((s) => {
         if (s.state === "loading") sound.loading = s.instrument.id;
         if (s.state === "ready") sound.current = s.instrument.id;

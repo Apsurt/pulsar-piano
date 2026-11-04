@@ -10,6 +10,7 @@ pub mod instruments;
 mod key_filter;
 mod library;
 mod midi_in;
+mod route;
 mod touch;
 
 use std::path::PathBuf;
@@ -19,6 +20,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use rtrb::{Producer, RingBuffer};
 use serde::Serialize;
 
+pub use audio::MAX_BLOCK;
 use audio::{AudioCommand, AudioHandle, AudioStats, Renderer};
 pub use event::{CC_MODULATION, CC_SUSTAIN, MidiEvent};
 pub use instrument::Instrument;
@@ -26,6 +28,7 @@ pub use key_filter::KeyFilter;
 pub use library::InstrumentInfo;
 use midi_in::InputSettings;
 pub use midi_in::MidiDevice;
+pub use route::LAYERS;
 pub use touch::Touch;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -87,8 +90,9 @@ impl Engine {
     /// No instrument is loaded yet: call [`Engine::load_instrument`].
     pub fn start(sounds_dir: PathBuf) -> Result<(Self, mpsc::Receiver<EngineEvent>), String> {
         let (input, input_rx) = RingBuffer::new(1024);
-        let (commands, commands_rx) = RingBuffer::new(16);
-        let (garbage, garbage_rx) = RingBuffer::new(16);
+        // Room for every layer to change at once, more than once.
+        let (commands, commands_rx) = RingBuffer::new(4 * LAYERS);
+        let (garbage, garbage_rx) = RingBuffer::new(4 * LAYERS);
         let stats = Arc::new(AudioStats::default());
         let audio = audio::start(Renderer::new(input_rx, commands_rx, garbage, stats.clone()))?;
 
@@ -123,9 +127,54 @@ impl Engine {
         Ok((engine, events_rx))
     }
 
-    /// Play an event from a non-hardware source (on-screen or computer keyboard).
+    /// Play an event from a non-hardware source (on-screen or computer keyboard), to the sound its key is
+    /// routed to, like the keyboard's own.
     pub fn send(&self, event: MidiEvent) {
-        midi_in::dispatch(&self.input, &self.events, event, Source::App);
+        midi_in::dispatch(
+            &self.input,
+            &self.events,
+            event,
+            Source::App,
+            &self.settings.route,
+        );
+    }
+
+    /// Play an event on one layer's sound (an empty layer plays it on the app's sound, layer 0).
+    pub fn send_to(&self, layer: u8, event: MidiEvent) {
+        midi_in::dispatch_to(&self.input, &self.events, event, layer);
+    }
+
+    /// Where playing goes: presses of `keys` to their layer, every other key to `rest`. Releases follow
+    /// their press; letting go of the pedal reaches every layer.
+    pub fn set_route(&self, rest: u8, keys: &[(u8, u8)]) {
+        self.settings.route.set(rest, keys);
+    }
+
+    /// Loads a SoundFont or built-in instrument (as [`Engine::instruments`] lists them) onto a layer other
+    /// than the app's own (1 to [`LAYERS`] - 1). Blocks while it loads.
+    pub fn load_layer(&self, layer: usize, id: &str) -> Result<(), String> {
+        if !(1..LAYERS).contains(&layer) {
+            return Err(format!("no layer {layer}"));
+        }
+        let instrument = library::load(&self.sounds_dir, id, self.audio.sample_rate)?;
+        self.set_layer(layer, Some(instrument))
+    }
+
+    /// Puts an instrument made outside the engine (a plugin) on a layer other than the app's own, or empties
+    /// the layer.
+    pub fn set_layer(
+        &self,
+        layer: usize,
+        instrument: Option<Box<dyn Instrument>>,
+    ) -> Result<(), String> {
+        if !(1..LAYERS).contains(&layer) {
+            return Err(format!("no layer {layer}"));
+        }
+        self.commands
+            .lock()
+            .map_err(|e| e.to_string())?
+            .push(AudioCommand::SetInstrument(layer, instrument))
+            .map_err(|_| "audio thread is not keeping up".to_string())
     }
 
     pub fn instruments(&self) -> Vec<InstrumentInfo> {
@@ -149,7 +198,7 @@ impl Engine {
                 self.commands
                     .lock()
                     .map_err(|e| e.to_string())?
-                    .push(AudioCommand::SetInstrument(instrument))
+                    .push(AudioCommand::SetInstrument(0, Some(instrument)))
                     .map_err(|_| "audio thread is not keeping up".to_string())
             });
         match result {
@@ -170,6 +219,26 @@ impl Engine {
         }
     }
 
+    /// Plays through an instrument made outside the engine (a plugin, say), reported as `info`.
+    pub fn set_instrument(
+        &self,
+        instrument: Box<dyn Instrument>,
+        info: InstrumentInfo,
+    ) -> Result<(), String> {
+        self.commands
+            .lock()
+            .map_err(|e| e.to_string())?
+            .push(AudioCommand::SetInstrument(0, Some(instrument)))
+            .map_err(|_| "audio thread is not keeping up".to_string())?;
+        *self.current.lock().map_err(|e| e.to_string())? = Some(info.clone());
+        let _ = self.events.send(EngineEvent::InstrumentChanged(info));
+        Ok(())
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.audio.sample_rate
+    }
+
     /// How keyboard velocity maps to loudness, from the next note on.
     pub fn set_touch(&self, touch: Touch) {
         self.settings.touch.store(touch.to_u8(), Ordering::Relaxed);
@@ -186,15 +255,26 @@ impl Engine {
     pub fn set_strips_as_controls(&self, on: bool) {
         self.settings.strips.store(on, Ordering::Relaxed);
         if on && let Ok(mut queue) = self.input.lock() {
-            let _ = queue.push(MidiEvent::PitchBend {
-                channel: 0,
-                value: 8192,
-            });
-            let _ = queue.push(MidiEvent::ControlChange {
-                channel: 0,
-                controller: CC_MODULATION,
-                value: 0,
-            });
+            let route = &self.settings.route;
+            route.apply(
+                MidiEvent::PitchBend {
+                    channel: 0,
+                    value: 8192,
+                },
+                |e| {
+                    let _ = queue.push(e);
+                },
+            );
+            route.apply(
+                MidiEvent::ControlChange {
+                    channel: 0,
+                    controller: CC_MODULATION,
+                    value: 0,
+                },
+                |e| {
+                    let _ = queue.push(e);
+                },
+            );
         }
     }
 

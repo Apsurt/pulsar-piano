@@ -4,11 +4,15 @@
   import { onDestroy, onMount } from "svelte";
   import { cubicOut } from "svelte/easing";
   import { fly } from "svelte/transition";
+  import Lyrics from "../lib/Lyrics.svelte";
+  import { lyricLines } from "../lib/lyrics";
   import ReviewPanel from "../lib/ReviewPanel.svelte";
   import Segmented from "../lib/Segmented.svelte";
   import Sheet from "../lib/Sheet.svelte";
   import TopBar from "../lib/TopBar.svelte";
-  import { nav, openEditor, practicePrefs, savePracticePrefs } from "../lib/app.svelte";
+  import SoundPicker from "../lib/SoundPicker.svelte";
+  import { TrackSounds } from "../lib/trackSounds";
+  import { nav, openEditor, practicePrefs, savePracticePrefs, showError } from "../lib/app.svelte";
   import { onAction, onFader, onStrip } from "../lib/controls";
   import { engine } from "../lib/engine";
   import { live, type SongView } from "../lib/live";
@@ -16,7 +20,7 @@
   import { addPass, expectedFor, keepTake, noTakes, review, type Take, type Takes } from "../lib/review";
   import { noteName } from "../lib/keyboard";
   import { KEYBOARD, octaveLabel, planOctaves } from "../lib/octave";
-  import { songs, trackCss, type Song } from "../lib/songs";
+  import { songs, trackCss, type Song, type TrackSound } from "../lib/songs";
 
   let { song, songId }: { song: Song; songId: string } = $props();
 
@@ -29,11 +33,19 @@
   // svelte-ignore state_referenced_locally
   practice.setHeard(practicePrefs.heard[songId] ?? []);
   practice.accompany = practicePrefs.accompany;
-  // Notes Pulsar plays (listen mode, accompaniment) go to the synth like any other.
-  practice.sound = (key, velocity) => engine.note(key, velocity);
+  // Each track can have its own sound: notes Pulsar plays (listen mode, accompaniment) go to their track's,
+  // and your keyboard to the sound of the track each key belongs to.
+  const trackSounds = new TrackSounds();
+  practice.sound = (key, velocity, track) => engine.note(key, velocity, trackSounds.layer(track));
+  /** The song's tracks as saved, with the sounds picked here. */
+  // svelte-ignore state_referenced_locally
+  let tracks = song.tracks.map((t) => ({ ...t }));
+  let soundOf = $state(tracks.map((t) => t.sound));
+  trackSounds.apply(tracks).then(reportFailed);
   live.practice = practice;
   onDestroy(() => {
     practice.silence();
+    trackSounds.release();
     engine.setKeyFilter(null).catch(() => {});
     // The next screen may already have its own practice running.
     if (live.practice === practice) live.practice = null;
@@ -70,6 +82,14 @@
   let loop = $state(practice.loop);
   let accompany = $state(practice.accompany);
   let muteWrong = $state(practicePrefs.muteWrong);
+  // svelte-ignore state_referenced_locally
+  const lines = lyricLines(song);
+  let showLyrics = $state(practicePrefs.lyrics);
+
+  function setShowLyrics(on: boolean) {
+    showLyrics = practicePrefs.lyrics = on;
+    savePracticePrefs();
+  }
   /** The key filter last sent to the engine ("all" when off), so it's only sent when it changes. */
   let sentFilter = "all";
   let leadIn = $state(practice.leadIn);
@@ -232,6 +252,8 @@
       hits = practice.hits;
       wrong = practice.wrong;
       passes = practice.passes;
+      // Your keyboard plays each coming key in its track's sound.
+      trackSounds.setRoute([...practice.played], practice.keyTracks());
       // Wrong keys silent: the engine only lets the keys due now sound.
       const keys = muteWrong ? practice.soundKeys() : null;
       const filter = keys ? keys.join(",") : "all";
@@ -299,6 +321,19 @@
   function setAccompany(on: boolean) {
     accompany = practice.accompany = practicePrefs.accompany = on;
     savePracticePrefs();
+  }
+
+  function reportFailed(failed: string[]) {
+    if (failed.length) showError(`Some tracks play the app's sound: ${failed.join("; ")}`);
+  }
+
+  /** Gives a track its own sound (none: the app's), saved with the song. */
+  function setTrackSound(track: number, sound: TrackSound | undefined) {
+    practice.silence();
+    soundOf[track] = sound;
+    tracks = tracks.map((t, i) => (i === track ? { name: t.name, ...(sound ? { sound } : {}) } : t));
+    songs.save(songId, { ...song, tracks }).catch((e) => showError(String(e)));
+    trackSounds.apply(tracks).then(reportFailed);
   }
 
   /** Tracks with notes; empty ones aren't worth choosing. */
@@ -426,6 +461,33 @@
               {/if}
             {/if}
             <div class="field">
+              <span class="label">Sounds</span>
+              <div class="sounds">
+                {#each playable as i (i)}
+                  <SoundPicker
+                    name={practice.tracks[i].name}
+                    color={trackCss(i)}
+                    value={soundOf[i]}
+                    onchange={(s) => setTrackSound(i, s)}
+                  />
+                {/each}
+              </div>
+            </div>
+            {#if lines.length}
+              <div class="field">
+                <span class="label">Lyrics</span>
+                <Segmented
+                  label="Lyrics"
+                  value={showLyrics ? "show" : "hide"}
+                  onchange={(v) => setShowLyrics(v === "show")}
+                  options={[
+                    { value: "show", label: "Show" },
+                    { value: "hide", label: "Hide" },
+                  ]}
+                />
+              </div>
+            {/if}
+            <div class="field">
               <span class="label">Part of the song</span>
               <span class="plan">
                 {#if hasSection}
@@ -513,6 +575,12 @@
   </TopBar>
 </div>
 
+{#if lines.length && showLyrics && !reviewing}
+  <div class="lyrics-layer" transition:fly={{ y: -8, duration: 260, easing: cubicOut }}>
+    <Lyrics {lines} {time} />
+  </div>
+{/if}
+
 <!-- Everything sits in this corner; the middle of the screen is only for the notes. -->
 <div class="corner">
   <button class="round" onclick={toggle} aria-label={playing ? "Pause song" : "Play song"}>
@@ -582,6 +650,7 @@
       bind:this={reviewPanel}
       {practice}
       {takes}
+      layerOf={(track) => trackSounds.layer(track)}
       current={lastTake}
       onclose={() => (reviewing = false)}
       onagain={again}
@@ -667,7 +736,8 @@
     font-size: 12px;
     color: var(--mist);
   }
-  .tracks {
+  .tracks,
+  .sounds {
     display: grid;
     gap: 4px;
     width: 100%;
@@ -782,6 +852,15 @@
     border-color: rgba(127, 212, 255, 0.4);
   }
 
+  .lyrics-layer {
+    position: absolute;
+    top: 66px;
+    left: 32px;
+    right: 32px;
+    max-width: 920px;
+    z-index: 1;
+    pointer-events: none;
+  }
   .section {
     display: flex;
     align-items: center;

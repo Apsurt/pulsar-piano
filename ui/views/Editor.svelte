@@ -5,14 +5,26 @@
   import { onDestroy, onMount, tick } from "svelte";
   import Segmented from "../lib/Segmented.svelte";
   import Sheet from "../lib/Sheet.svelte";
+  import SoundPicker from "../lib/SoundPicker.svelte";
   import TopBar from "../lib/TopBar.svelte";
-  import { leaveEditor, library, nav } from "../lib/app.svelte";
+  import { TrackSounds } from "../lib/trackSounds";
+  import { leaveEditor, library, nav, showError } from "../lib/app.svelte";
   import { onAction } from "../lib/controls";
   import { engine } from "../lib/engine";
   import { HIGHEST, LOWEST, layout, noteName, type KeyRect } from "../lib/keyboard";
   import { heldCount, live } from "../lib/live";
+  import { fitLyrics, splitLyrics } from "../lib/lyrics";
   import { NotationError, parseNotation } from "../lib/notation";
-  import { blankSong, songs, trackColor, trackCss, type Song, type SongNote } from "../lib/songs";
+  import {
+    blankSong,
+    songs,
+    trackColor,
+    trackCss,
+    type Lyric,
+    type Song,
+    type SongNote,
+    type TrackSound,
+  } from "../lib/songs";
 
   let { id, song }: { id: string | null; song: Song | null } = $props();
 
@@ -22,6 +34,7 @@
   let songId = $state<string | null>(id);
   // svelte-ignore state_referenced_locally
   const doc: Song = structuredClone($state.snapshot(song) ?? blankSong());
+  doc.lyrics ??= [];
   let version = $state(0);
   const noteCount = $derived.by(() => {
     void version;
@@ -29,7 +42,11 @@
   });
   const trackList = $derived.by(() => {
     void version;
-    return doc.tracks.map((t, i) => ({ name: t.name, notes: doc.notes.filter((n) => n.track === i).length }));
+    return doc.tracks.map((t, i) => ({
+      name: t.name,
+      sound: t.sound,
+      notes: doc.notes.filter((n) => n.track === i).length,
+    }));
   });
 
   let title = $state(doc.title);
@@ -61,7 +78,7 @@
 
   const undoStack: string[] = [];
   const redoStack: string[] = [];
-  const snapshot = () => JSON.stringify({ notes: doc.notes, tracks: doc.tracks });
+  const snapshot = () => JSON.stringify({ notes: doc.notes, tracks: doc.tracks, lyrics: doc.lyrics });
 
   /** Call before a change to the notes or tracks, so it can be undone. */
   function remember() {
@@ -74,7 +91,8 @@
     const state = from.pop();
     if (state === undefined) return;
     to.push(snapshot());
-    ({ notes: doc.notes, tracks: doc.tracks } = JSON.parse(state));
+    ({ notes: doc.notes, tracks: doc.tracks, lyrics: doc.lyrics } = JSON.parse(state));
+    selectedLyric = null;
     track = Math.min(track, doc.tracks.length - 1);
     selected = null;
     changed();
@@ -87,6 +105,41 @@
     saveState = "unsaved";
     clearTimeout(saveTimer);
     saveTimer = setTimeout(save, 700);
+    loadSounds();
+  }
+
+  // ---- Track sounds: what you play and hear here is in the sound of the track new notes go on ---------
+
+  const trackSounds = new TrackSounds();
+  /** The sounds last asked for, so edits that don't touch them don't reload anything. */
+  let loadedSounds = "";
+
+  function loadSounds() {
+    const wanted = JSON.stringify(doc.tracks.map((t) => t.sound ?? null));
+    if (wanted === loadedSounds) return;
+    loadedSounds = wanted;
+    trackSounds.apply(doc.tracks).then((failed) => {
+      if (failed.length) showError(`Some tracks play the app's sound: ${failed.join("; ")}`);
+      routeKeyboard();
+    });
+  }
+  loadSounds();
+
+  /** Your keyboard plays in the current track's sound. */
+  function routeKeyboard() {
+    trackSounds.setRoute([track], new Map());
+  }
+  $effect(() => {
+    void track;
+    routeKeyboard();
+  });
+
+  /** Gives a track its own sound, or (none) back to the app's. Undoable, like any other change to a track. */
+  function setTrackSound(i: number, sound: TrackSound | undefined) {
+    remember();
+    if (sound) doc.tracks[i].sound = sound;
+    else delete doc.tracks[i].sound;
+    changed();
   }
 
   let saveTimer: ReturnType<typeof setTimeout>;
@@ -121,6 +174,7 @@
 
   onDestroy(() => {
     save();
+    trackSounds.release();
   });
 
   /** Leave for practice (or go back) once the last edits are saved. */
@@ -152,8 +206,9 @@
 
   /** A short blip of the note, so placing it is audible. */
   function audition(key: number) {
-    engine.note(key, 80);
-    setTimeout(() => engine.note(key, 0), 220);
+    const layer = trackSounds.layer(track);
+    engine.note(key, 80, layer);
+    setTimeout(() => engine.note(key, 0, layer), 220);
   }
 
   // ---- Tracks ---------------------------------------------------------------------------------
@@ -270,6 +325,75 @@
     } catch (e) {
       typedError = e instanceof NotationError ? e.message : String(e);
     }
+  }
+
+  // ---- Lyrics: pasted text spread over the current track's notes, one syllable per note ---------
+
+  let lyricsOpen = $state(false);
+  let lyricsText = $state("");
+  let lyricsInfo = $state<string | null>(null);
+  /** A syllable picked on the roll's left edge: ↑/↓ move it between notes, Delete removes it. */
+  let selectedLyric: Lyric | null = null;
+  const lyricCount = $derived.by(() => {
+    void version;
+    return doc.lyrics!.length;
+  });
+  const trackStarts = () => [...new Set(doc.notes.filter((n) => n.track === track).map((n) => n.start))].sort((a, b) => a - b);
+
+  /** Places the pasted lyrics from the cursor (replacing any already there) and moves the cursor past them. */
+  function fitFromCursor() {
+    const pieces = splitLyrics(lyricsText);
+    if (!pieces.length) return;
+    const { lyrics, left, next } = fitLyrics(pieces, trackStarts(), cursor);
+    if (!lyrics.length) {
+      lyricsInfo = "No notes on this track from the cursor on.";
+      return;
+    }
+    remember();
+    const last = lyrics[lyrics.length - 1].beat;
+    doc.lyrics = [...doc.lyrics!.filter((l) => l.beat < cursor - 1e-6 || l.beat > last + 1e-6), ...lyrics].sort(
+      (a, b) => a.beat - b.beat,
+    );
+    lyricsInfo = left
+      ? `${left} syllable${left === 1 ? "" : "s"} didn't fit: no more notes on this track.`
+      : `Placed ${lyrics.length} syllables. Paste the next lines to carry on.`;
+    lyricsText = "";
+    if (next !== null) {
+      cursor = next;
+      reveal(cursor);
+    }
+    changed();
+  }
+
+  function clearLyrics() {
+    if (!doc.lyrics!.length) return;
+    remember();
+    doc.lyrics = [];
+    selectedLyric = null;
+    lyricsInfo = "Lyrics cleared.";
+    changed();
+  }
+
+  /** Moves the selected syllable to the next (+1) or previous (-1) note on the current track, if it's free. */
+  function nudgeLyric(dir: 1 | -1) {
+    const lyric = selectedLyric;
+    if (!lyric) return;
+    const starts = trackStarts();
+    const target = dir > 0 ? starts.find((s) => s > lyric.beat + 1e-6) : starts.findLast((s) => s < lyric.beat - 1e-6);
+    if (target === undefined || doc.lyrics!.some((l) => l !== lyric && Math.abs(l.beat - target) < 1e-6)) return;
+    remember();
+    // The undo snapshot is a copy, so the selected syllable is still this one.
+    lyric.beat = target;
+    doc.lyrics!.sort((a, b) => a.beat - b.beat);
+    reveal(target);
+    changed();
+  }
+
+  function removeLyric(lyric: Lyric) {
+    remember();
+    doc.lyrics = doc.lyrics!.filter((l) => l !== lyric);
+    selectedLyric = null;
+    changed();
   }
 
   // ---- Piano roll -----------------------------------------------------------------------------
@@ -399,6 +523,27 @@
     }
     ctx.textAlign = "left";
 
+    // Lyrics down the left edge, each at its beat; a syllable starting a line is marked ¶.
+    lyricHits = [];
+    ctx.font = "600 11px 'Inter Variable', sans-serif";
+    ctx.textBaseline = "middle";
+    for (const lyric of doc.lyrics!) {
+      const y = yOf(lyric.beat);
+      if (y < -10 || y > h + 10) continue;
+      // An empty syllable is an instrumental break (three dots while practicing).
+      const text = (lyric.line ? "¶ " : "") + (lyric.text || "• • •");
+      const tw = ctx.measureText(text).width + 12;
+      const x = 28;
+      const picked = lyric === selectedLyric;
+      ctx.fillStyle = picked ? rgba(PULSE, 0.95) : "rgba(22,22,29,0.88)";
+      ctx.beginPath();
+      ctx.roundRect(x, y - 9, tw, 18, 6);
+      ctx.fill();
+      ctx.fillStyle = picked ? "#0a0a0f" : "rgba(242,242,247,0.92)";
+      ctx.fillText(text, x + 6, y + 0.5);
+      lyricHits.push({ lyric, x, y, w: tw });
+    }
+
     // Where a click would put a note.
     if (hover && !drag) {
       const r = keys[hover.key];
@@ -434,6 +579,8 @@
     changed: boolean;
   };
   let drag: Drag | null = null;
+  /** Where each visible lyric was drawn, for clicking it. */
+  let lyricHits: { lyric: Lyric; x: number; y: number; w: number }[] = [];
 
   function point(e: PointerEvent | MouseEvent) {
     const box = canvas.getBoundingClientRect();
@@ -443,6 +590,14 @@
   function down(e: PointerEvent) {
     if (e.button !== 0) return;
     const { x, y } = point(e);
+    const lyricHit = lyricHits.find((l) => x >= l.x && x <= l.x + l.w && Math.abs(y - l.y) <= 9);
+    if (lyricHit) {
+      selectedLyric = lyricHit.lyric;
+      selected = null;
+      version++;
+      return;
+    }
+    selectedLyric = null;
     if (e.altKey) {
       cursor = floorSnap(beatAt(y));
       return;
@@ -539,11 +694,17 @@
     } else if (mod && e.key.toLowerCase() === "y") {
       e.preventDefault();
       redo();
+    } else if (selectedLyric && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      e.preventDefault();
+      nudgeLyric(e.key === "ArrowUp" ? 1 : -1);
+    } else if (selectedLyric && (e.key === "Delete" || e.key === "Backspace")) {
+      removeLyric(selectedLyric);
     } else if (e.key === "Delete" || e.key === "Backspace") {
       if (selected) remove(selected);
       else if (stepInput) undo();
     } else if (e.key === "Escape") {
       selected = null;
+      selectedLyric = null;
       stepInput = false;
       version++;
     } else if (selected && e.key.startsWith("Arrow")) {
@@ -667,7 +828,39 @@
       aria-label="Piano roll"
     ></canvas>
 
-    {#if noteCount === 0 && !typing}
+    {#if lyricsOpen}
+      <form
+        class="typing"
+        onsubmit={(e) => {
+          e.preventDefault();
+          fitFromCursor();
+        }}
+      >
+        <label class="sr-only" for="lyrics">Lyrics to add</label>
+        <textarea
+          id="lyrics"
+          bind:value={lyricsText}
+          rows="3"
+          placeholder={"Twin-kle twin-kle lit-tle star\nHow I won-der what you are"}
+          onkeydown={(e) => {
+            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) fitFromCursor();
+          }}
+        ></textarea>
+        <div class="typing-row">
+          <span class="dim help">
+            One line per line · split syllables with <b>-</b> · <b>_</b> holds a note · a line of only <b>_</b> is an
+            instrumental break · each syllable goes on the next note of the selected track, from the cursor
+          </span>
+          <span class="lyric-actions">
+            {#if lyricCount}<button class="ghost" type="button" onclick={clearLyrics}>Clear all</button>{/if}
+            <button class="primary small" type="submit">Fit from cursor</button>
+          </span>
+        </div>
+        {#if lyricsInfo}<div class="dim help">{lyricsInfo}</div>{/if}
+      </form>
+    {/if}
+
+    {#if noteCount === 0 && !typing && !lyricsOpen}
       <div class="empty">
         <div class="empty-title">An empty song</div>
         <div class="dim">
@@ -789,11 +982,34 @@
                 <button class="ghost" onclick={moveSelected}>Move selected note here</button>
               {/if}
             </div>
+            <span class="label">Sounds</span>
+            <div class="track-sounds">
+              {#each trackList as t, i (i)}
+                <SoundPicker name={t.name} color={trackCss(i)} value={t.sound} onchange={(s) => setTrackSound(i, s)} />
+              {/each}
+            </div>
           </div>
         </Sheet>
       </div>
       <button class="ghost" onclick={rest}>Rest</button>
-      <button class="toggle" class:on={typing} aria-pressed={typing} onclick={() => (typing = !typing)}>Type</button>
+      <button
+        class="toggle"
+        class:on={typing}
+        aria-pressed={typing}
+        onclick={() => {
+          typing = !typing;
+          if (typing) lyricsOpen = false;
+        }}>Type</button
+      >
+      <button
+        class="toggle"
+        class:on={lyricsOpen}
+        aria-pressed={lyricsOpen}
+        onclick={() => {
+          lyricsOpen = !lyricsOpen;
+          if (lyricsOpen) typing = false;
+        }}>Lyrics</button
+      >
       <div class="anchor">
         <button class="ghost icon" aria-label="Editing help" aria-expanded={helpOpen} onclick={() => (helpOpen = !helpOpen)}>?</button>
         <Sheet label="Editing help" open={helpOpen} onclose={() => (helpOpen = false)} width={280} align="right">
@@ -805,6 +1021,7 @@
             <li>Ctrl+wheel zooms, wheel scrolls</li>
             <li>Step input: play a key or chord, it lands at the cursor</li>
             <li>Ctrl+Z / Ctrl+Y undo and redo</li>
+            <li>Lyrics sit on the left edge: click one, ↑/↓ moves it to the next note, Delete removes it</li>
           </ul>
         </Sheet>
       </div>
@@ -917,6 +1134,10 @@
     white-space: normal;
   }
   .track-list {
+    display: grid;
+    gap: 2px;
+  }
+  .track-sounds {
     display: grid;
     gap: 2px;
   }
@@ -1176,6 +1397,11 @@
   .typing textarea {
     font-family: var(--mono);
     resize: vertical;
+  }
+  .lyric-actions {
+    display: flex;
+    flex: none;
+    gap: 8px;
   }
   .typing-row {
     display: flex;

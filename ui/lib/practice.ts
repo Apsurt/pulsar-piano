@@ -45,6 +45,8 @@ const EARLY = 0.25;
 const SOUND_CHORDS = 2;
 /** With wrong keys silent, tempo mode lets notes this far ahead (real seconds) sound already. */
 const SOUND_AHEAD = 0.35;
+/** Keys take their track's sound from this many coming chords. */
+const ROUTE_CHORDS = 4;
 
 export class Practice {
   readonly notes: PracticeNote[];
@@ -81,8 +83,8 @@ export class Practice {
   wrong = 0;
   /** performance.now() of the last wrong press per key, for a brief flash. */
   readonly wrongAt = new Float64Array(128);
-  /** Plays a note out loud (velocity 0 releases it): the notes Pulsar plays go out here. */
-  sound: ((key: number, velocity: number) => void) | null = null;
+  /** Plays a note out loud (velocity 0 releases it) in its track's sound: the notes Pulsar plays go out here. */
+  sound: ((key: number, velocity: number, track: number) => void) | null = null;
   /** Called with what you played when a full pass ends (from the start, not seeked or listened to). */
   onPass: ((recording: Recording) => void) | null = null;
 
@@ -202,8 +204,28 @@ export class Practice {
 
   /** Lets go of every note Pulsar is playing. */
   silence() {
-    for (const n of this.sounding) this.sound?.(n.key, 0);
+    for (const n of this.sounding) this.sound?.(n.key, 0, n.track);
     this.sounding.clear();
+  }
+
+  /** The track each key you're about to play belongs to: the notes of the next few chords on the tracks you
+   *  play, so each key can sound like its own track. Keys in none of them aren't listed. */
+  keyTracks(): Map<number, number> {
+    const out = new Map<number, number>();
+    if (this.mode === "listen") return out;
+    let first = this.cursor;
+    if (this.mode === "wait") {
+      this.nextChord();
+      first = this.cursor;
+    } else {
+      const from = this.time - HIT_WINDOW * this.speed;
+      first = this.chords.findIndex((c) => c.start >= from);
+      if (first < 0) return out;
+    }
+    for (const chord of this.chords.slice(first, first + ROUTE_CHORDS))
+      for (const n of chord.notes)
+        if (this.isActive(n) && n.state === "pending" && !out.has(n.key)) out.set(n.key, n.track);
+    return out;
   }
 
   get total(): number {
@@ -374,15 +396,20 @@ export class Practice {
   private autoplay(from: number, to: number) {
     for (const n of this.sounding) {
       if (n.end > to && this.isAuto(n)) continue;
-      this.sound?.(n.key, 0);
+      this.sound?.(n.key, 0, n.track);
       this.sounding.delete(n);
     }
     while (this.autoCursor < this.notes.length && this.notes[this.autoCursor].start < to) {
       const n = this.notes[this.autoCursor++];
       if (n.start < from - 0.001 || !this.isAuto(n)) continue;
-      // The same key starting again takes over from the note still sounding there.
-      for (const other of this.sounding) if (other.key === n.key) this.sounding.delete(other);
-      this.sound?.(n.key, n.velocity);
+      // The same key starting again takes over from the note still sounding there; on another track it may
+      // be another sound, which has to let go of it.
+      for (const other of this.sounding) {
+        if (other.key !== n.key) continue;
+        if (other.track !== n.track) this.sound?.(other.key, 0, other.track);
+        this.sounding.delete(other);
+      }
+      this.sound?.(n.key, n.velocity, n.track);
       this.sounding.add(n);
     }
   }

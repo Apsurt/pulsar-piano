@@ -8,10 +8,11 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, FromSample, SampleFormat, SizedSample, StreamConfig, SupportedBufferSize};
 use rtrb::{Consumer, Producer};
 
-use crate::{Instrument, MidiEvent};
+use crate::{Instrument, LAYERS, MidiEvent};
 
 pub(crate) enum AudioCommand {
-    SetInstrument(Box<dyn Instrument>),
+    /// Puts an instrument on a layer (0–15, the MIDI channel it plays), or empties it.
+    SetInstrument(usize, Option<Box<dyn Instrument>>),
     SetGain(f32),
 }
 
@@ -21,10 +22,12 @@ pub(crate) struct AudioStats {
     pub latency_us: AtomicU32,
 }
 
-const MAX_BLOCK: usize = 512;
+/// The most frames an instrument is asked to render at once.
+pub const MAX_BLOCK: usize = 512;
 
 pub(crate) struct Renderer {
-    instrument: Option<Box<dyn Instrument>>,
+    /// One per MIDI channel. 0 is the app's sound; events for an empty layer play on it.
+    instruments: [Option<Box<dyn Instrument>>; LAYERS],
     events: Consumer<MidiEvent>,
     commands: Consumer<AudioCommand>,
     /// Replaced instruments go back out to be dropped off the audio thread.
@@ -33,6 +36,9 @@ pub(crate) struct Renderer {
     target_gain: f32,
     left: [f32; MAX_BLOCK],
     right: [f32; MAX_BLOCK],
+    /// Each layer renders here before being added in.
+    layer_left: [f32; MAX_BLOCK],
+    layer_right: [f32; MAX_BLOCK],
     stats: Arc<AudioStats>,
 }
 
@@ -44,7 +50,7 @@ impl Renderer {
         stats: Arc<AudioStats>,
     ) -> Self {
         Self {
-            instrument: None,
+            instruments: std::array::from_fn(|_| None),
             events,
             commands,
             garbage,
@@ -52,6 +58,8 @@ impl Renderer {
             target_gain: 1.0,
             left: [0.0; MAX_BLOCK],
             right: [0.0; MAX_BLOCK],
+            layer_left: [0.0; MAX_BLOCK],
+            layer_right: [0.0; MAX_BLOCK],
             stats,
         }
     }
@@ -59,8 +67,12 @@ impl Renderer {
     fn process<T: SizedSample + FromSample<f32>>(&mut self, out: &mut [T], channels: usize) {
         while let Ok(command) = self.commands.pop() {
             match command {
-                AudioCommand::SetInstrument(new) => {
-                    if let Some(old) = self.instrument.replace(new) {
+                AudioCommand::SetInstrument(layer, new) => {
+                    let Some(slot) = self.instruments.get_mut(layer) else {
+                        continue;
+                    };
+                    if let Some(mut old) = std::mem::replace(slot, new) {
+                        old.retire();
                         // The queue is drained every second; if it is somehow full, leak rather than free here.
                         if let Err(rtrb::PushError::Full(old)) = self.garbage.push(old) {
                             std::mem::forget(old);
@@ -71,19 +83,34 @@ impl Renderer {
             }
         }
         while let Ok(event) = self.events.pop() {
-            if let Some(instrument) = self.instrument.as_mut() {
-                instrument.handle(event);
+            let channel = usize::from(event.channel());
+            let layer = if self.instruments[channel].is_some() {
+                channel
+            } else {
+                0
+            };
+            // Each instrument hears everything on channel 0, whatever channel picked it.
+            if let Some(instrument) = self.instruments[layer].as_mut() {
+                instrument.handle(event.with_channel(0));
             }
         }
 
         for chunk in out.chunks_mut(MAX_BLOCK * channels) {
             let frames = chunk.len() / channels;
             let (left, right) = (&mut self.left[..frames], &mut self.right[..frames]);
-            match self.instrument.as_mut() {
-                Some(instrument) => instrument.render(left, right),
-                None => {
-                    left.fill(0.0);
-                    right.fill(0.0);
+            left.fill(0.0);
+            right.fill(0.0);
+            let (layer_left, layer_right) = (
+                &mut self.layer_left[..frames],
+                &mut self.layer_right[..frames],
+            );
+            for instrument in self.instruments.iter_mut().flatten() {
+                instrument.render(layer_left, layer_right);
+                for (mix, s) in left.iter_mut().zip(layer_left.iter()) {
+                    *mix += s;
+                }
+                for (mix, s) in right.iter_mut().zip(layer_right.iter()) {
+                    *mix += s;
                 }
             }
             for (f, frame) in chunk.chunks_exact_mut(channels).enumerate() {
