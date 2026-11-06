@@ -554,6 +554,8 @@ impl PluginHost {
 ///
 /// # Safety
 /// The window must stay valid while the editor is open.
+// On Linux the X11 handle is safe to make, so there the block has nothing unsafe in it.
+#[allow(unused_unsafe)]
 unsafe fn vst3_window(parent: ParentWindow) -> Result<vst3_host::WindowHandle, String> {
     // SAFETY: passed on from the caller.
     unsafe {
