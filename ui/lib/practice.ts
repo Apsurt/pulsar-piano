@@ -13,6 +13,8 @@ export type PracticeNote = {
   end: number;
   velocity: number;
   track: number;
+  /** Which finger plays it, 1 (thumb) to 5, if the song marks one. */
+  finger?: number;
   state: NoteState;
 };
 /** Notes that start together: a chord, or a single note. */
@@ -107,6 +109,7 @@ export class Practice {
       end: secondsAt(song, n.start + n.length),
       velocity: n.velocity,
       track: n.track,
+      finger: n.finger,
       state: "pending" as NoteState,
     }));
     this.chords = [];

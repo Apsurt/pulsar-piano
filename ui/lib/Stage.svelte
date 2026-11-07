@@ -133,6 +133,17 @@
     ctx.fillText(name, cx, cy + 0.5);
   }
 
+  /** Which finger plays a note: a white disc with the number, so it stands apart from the note name. */
+  function fingerBadge(finger: number, cx: number, cy: number, radius: number) {
+    ctx.fillStyle = rgba(SNOW, 0.96);
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = rgba(VOID, 0.92);
+    ctx.font = `700 ${Math.round(radius * 1.45)}px 'Inter Variable', sans-serif`;
+    ctx.fillText(String(finger), cx, cy + 0.5);
+  }
+
   /** A labelled line across the falling notes, `ahead` song seconds above the keyboard. */
   function sectionLine(ahead: number, color: string, text: string) {
     const y = Math.round(kbY - ahead * FALL);
@@ -173,7 +184,15 @@
       ctx.beginPath();
       ctx.roundRect(x, top, nw, bottom - top, Math.min(5, nw / 2));
       ctx.fill();
-      if (n.state === "pending" && bottom - top > 16) label(noteName(n.key), x + nw / 2, bottom - 10, fill);
+      if (n.state !== "pending" || bottom - top <= 16) continue;
+      // The finger sits at the front edge, where the note meets the key; the name above it if there's room.
+      if (n.finger) {
+        fingerBadge(n.finger, x + nw / 2, bottom - 10, Math.min(7.5, nw / 2));
+        ctx.font = "600 10px 'Inter Variable', sans-serif";
+        if (bottom - top > 36) label(noteName(n.key), x + nw / 2, bottom - 28, fill);
+      } else {
+        label(noteName(n.key), x + nw / 2, bottom - 10, fill);
+      }
     }
     ctx.globalAlpha = 1;
   }
@@ -209,14 +228,23 @@
       const x1 = playX + (n.end - p.time) * TAPE;
       if (x1 < 0 || x0 > w || !p.isActive(n)) continue;
       const name = noteName(n.key);
-      const width = Math.max(x1 - x0, ctx.measureText(name).width + 12);
+      // A note with a finger leads with it: the disc, then the name.
+      const fingered = n.finger && n.state === "pending";
+      const indent = fingered ? 22 : 6;
+      const width = Math.max(x1 - x0, ctx.measureText(name).width + indent + 6);
       const y = yOf(n.key);
       styleNote(n);
       ctx.beginPath();
       ctx.roundRect(x0, y - 10, width, 20, 6);
       ctx.fill();
+      if (fingered) {
+        ctx.textAlign = "center";
+        fingerBadge(n.finger!, x0 + 11, y, 7);
+        ctx.font = "600 12px 'Inter Variable', sans-serif";
+        ctx.textAlign = "left";
+      }
       ctx.fillStyle = rgba(VOID, 0.9);
-      ctx.fillText(name, x0 + 6, y + 0.5);
+      ctx.fillText(name, x0 + indent, y + 0.5);
     }
     ctx.globalAlpha = 1;
   }
@@ -237,6 +265,14 @@
       ctx.beginPath();
       ctx.roundRect(x, kbY, kw, r.h, [0, 0, 5, 5]);
       ctx.fill();
+      // Which finger to press it with, right on the key.
+      if (n.finger && kw >= 9) {
+        ctx.font = `700 ${r.black ? 11 : 14}px 'Inter Variable', sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = r.black ? rgba(SNOW, 0.95) : rgba(VOID, 0.85);
+        ctx.fillText(String(n.finger), x + kw / 2, kbY + r.h - (r.black ? 14 : 30));
+      }
     }
     for (let k = LOWEST; k <= HIGHEST; k++) {
       const age = (now - p.wrongAt[k]) / 300;

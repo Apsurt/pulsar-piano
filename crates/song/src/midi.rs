@@ -154,6 +154,7 @@ fn note(key: u8, start: u64, end: u64, velocity: u8, ppq: f64) -> Note {
         length: end.saturating_sub(start) as f64 / ppq,
         velocity,
         track: 0,
+        finger: None,
     }
 }
 

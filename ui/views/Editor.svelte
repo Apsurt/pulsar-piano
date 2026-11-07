@@ -516,9 +516,23 @@
         ctx.lineWidth = 2;
         ctx.stroke();
       }
-      if (y1 - y0 > 18 && nw >= 18) {
+      // The finger, if marked, at the note's start; the name above it when there's room.
+      const tall = y1 - y0 > 18;
+      if (n.finger && tall) {
+        const radius = Math.min(7, nw / 2);
+        ctx.fillStyle = "rgba(242,242,247,0.96)";
+        ctx.beginPath();
+        ctx.arc(x + nw / 2, y1 - 10, radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "rgba(10,10,15,0.92)";
+        ctx.font = `700 ${Math.round(radius * 1.45)}px 'Inter Variable', sans-serif`;
+        ctx.fillText(String(n.finger), x + nw / 2, y1 - 9.5);
+        ctx.font = "600 10px 'Inter Variable', sans-serif";
+      }
+      const nameAt = n.finger ? y1 - 27 : y1 - 9;
+      if (tall && nw >= 18 && (!n.finger || y1 - y0 > 36)) {
         ctx.fillStyle = "rgba(10,10,15,0.9)";
-        ctx.fillText(noteName(n.key), x + nw / 2, y1 - 9);
+        ctx.fillText(noteName(n.key), x + nw / 2, nameAt);
       }
     }
     ctx.textAlign = "left";
@@ -564,6 +578,23 @@
       ctx.fillRect(0, cy - 1, w, 2);
       ctx.shadowBlur = 0;
     }
+  }
+
+  /** Marks which finger plays `note` (0 clears it), then selects the next note on its track, so a whole
+   *  melody can be fingered by typing the numbers in order. */
+  function setFinger(note: SongNote, finger: number) {
+    remember();
+    if (finger >= 1 && finger <= 5) note.finger = finger;
+    else delete note.finger;
+    const line = doc.notes
+      .filter((n) => n.track === note.track)
+      .sort((a, b) => a.start - b.start || a.key - b.key);
+    const next = line[line.indexOf(note) + 1];
+    if (next) {
+      selected = next;
+      reveal(next.start);
+    }
+    changed();
   }
 
   // Pointer: click empty space to add, drag a note to move, drag its top edge to lengthen,
@@ -707,6 +738,9 @@
       selectedLyric = null;
       stepInput = false;
       version++;
+    } else if (selected && !mod && !e.altKey && /^[0-5]$/.test(e.key)) {
+      e.preventDefault();
+      setFinger(selected, Number(e.key));
     } else if (selected && e.key.startsWith("Arrow")) {
       e.preventDefault();
       remember();
@@ -1017,6 +1051,10 @@
             <li>Click above a key to add a note</li>
             <li>Drag a note to move it; drag its top edge to lengthen</li>
             <li>Right-click a note to delete it</li>
+            <li>
+              Fingering: click a note, then type 1–5 (1 is the thumb). It moves on to the next note, so type a
+              whole run; 0 clears one
+            </li>
             <li>Alt+click moves the cursor (where new notes go)</li>
             <li>Ctrl+wheel zooms, wheel scrolls</li>
             <li>Step input: play a key or chord, it lands at the cursor</li>

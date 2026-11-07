@@ -244,3 +244,15 @@ describe("track sounds", () => {
     expect(p.keyTracks().size).toBe(0);
   });
 });
+
+describe("fingering", () => {
+  it("carries each note's finger into practice, and leaves unmarked notes without one", () => {
+    const s = song([
+      [69, 0, 1],
+      [71, 1, 1],
+    ]);
+    s.notes[0].finger = 1;
+    const p = new Practice(s, 0);
+    expect(p.notes.map((n) => n.finger)).toEqual([1, undefined]);
+  });
+});

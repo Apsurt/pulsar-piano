@@ -53,6 +53,10 @@ pub struct Note {
     /// Index into `Song::tracks`.
     #[serde(default)]
     pub track: usize,
+    /// Which finger plays it: 1 is the thumb, 5 the little finger, the same on both hands. Only written when
+    /// set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finger: Option<u8>,
 }
 
 /// A syllable of the lyrics, on a beat. A trailing `-` joins it to the next syllable of the same word.
@@ -145,6 +149,7 @@ impl Song {
         for note in &mut self.notes {
             note.length = note.length.max(MIN_LENGTH);
             note.track = note.track.min(last_track);
+            note.finger = note.finger.filter(|f| (1..=5).contains(f));
         }
         self.notes
             .sort_by(|a, b| a.start.total_cmp(&b.start).then(a.key.cmp(&b.key)));
@@ -220,6 +225,7 @@ mod tests {
                 length: 0.0,
                 velocity: 90,
                 track: 3,
+                finger: None,
             }],
         }
         .normalized()
@@ -324,5 +330,20 @@ mod tests {
             serde_json::to_string(&s.tracks[1]).unwrap(),
             r#"{"name":"Chords"}"#
         );
+    }
+
+    #[test]
+    fn notes_keep_their_finger_and_drop_impossible_ones() {
+        let text = r#"{"version":2,"title":"t","tempos":[],"time_signatures":[],"notes":[
+            {"key":69,"start":0,"length":1,"velocity":80,"finger":1},
+            {"key":71,"start":1,"length":1,"velocity":80,"finger":7},
+            {"key":73,"start":2,"length":1,"velocity":80}]}"#;
+        let s = Song::from_json(text).unwrap();
+        let fingers: Vec<_> = s.notes.iter().map(|n| n.finger).collect();
+        assert_eq!(fingers, vec![Some(1), None, None]);
+        // Only written when set, so songs without fingering look the same as before.
+        let saved = serde_json::to_string(&s.notes).unwrap();
+        assert_eq!(saved.matches("finger").count(), 1);
+        assert!(saved.contains(r#""finger":1"#));
     }
 }

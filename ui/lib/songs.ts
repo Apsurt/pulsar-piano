@@ -7,8 +7,8 @@ import type { Takes } from "./review";
 export type Track = { name: string; sound?: TrackSound };
 /** An instrument as `engine.instruments()` lists it and, for Surge XT, one of its patches (a SurgePatch id). */
 export type TrackSound = { instrument: string; patch?: string };
-/** `track` indexes Song.tracks. */
-export type SongNote = { key: number; start: number; length: number; velocity: number; track: number };
+/** `track` indexes Song.tracks. `finger`: which finger plays it, 1 (thumb) to 5 (little finger), if marked. */
+export type SongNote = { key: number; start: number; length: number; velocity: number; track: number; finger?: number };
 /** A syllable of the lyrics, on a beat. A trailing `-` joins it to the next one; `line` starts a new line. */
 export type Lyric = { beat: number; text: string; line?: boolean };
 export type Song = {
