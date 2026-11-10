@@ -1,5 +1,6 @@
 <script lang="ts">
   // Pick the instrument and set the volume. Used in sheets and in Settings.
+  import RescanPlugins from "./RescanPlugins.svelte";
   import Segmented from "./Segmented.svelte";
   import { chooseInstrument, played, setTouch, setVolume, showError, sound } from "./app.svelte";
   import { engine, type InstrumentInfo } from "./engine";
@@ -39,15 +40,15 @@
   {/snippet}
   <div class="list" role="radiogroup" aria-label="Instrument">
     {#each sounds as instrument (instrument.id)}{@render choice(instrument)}{/each}
-    {#if plugins.length}
-      <span class="group">Plugins</span>
-      {#each plugins as instrument (instrument.id)}
-        {@render choice(instrument)}
-        {#if sound.current === instrument.id && sound.loading === null}
-          <button class="edit" onclick={editPlugin}>Edit sound… <span>(opens {instrument.name})</span></button>
-        {/if}
-      {/each}
-    {/if}
+    <span class="group">Plugins <RescanPlugins /></span>
+    {#each plugins as instrument (instrument.id)}
+      {@render choice(instrument)}
+      {#if sound.current === instrument.id && sound.loading === null}
+        <button class="edit" onclick={editPlugin}>Edit sound… <span>(opens {instrument.name})</span></button>
+      {/if}
+    {:else}
+      <span class="none">{sound.scanning ? "Looking for plugins…" : "No plugins found"}</span>
+    {/each}
   </div>
   <button class="add" onclick={() => engine.openSoundsFolder()}>Add sounds… <span>(drop .sf2 files in the folder)</span></button>
 
@@ -131,6 +132,9 @@
     font-weight: 500;
   }
   .group {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
     margin: 8px 2px 0;
     font-size: 11px;
     font-weight: 600;
@@ -153,6 +157,11 @@
     font-size: 12px;
   }
   .kind {
+    font-size: 12px;
+    color: var(--mist);
+  }
+  .none {
+    padding: 4px 2px;
     font-size: 12px;
     color: var(--mist);
   }

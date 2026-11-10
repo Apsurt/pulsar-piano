@@ -26,10 +26,17 @@ export type InstrumentState = {
 export type Note = { key: number; velocity: number; device: boolean };
 /** Per track, the engine layer playing it (0: the app's sound); and sounds that failed to load, and why. */
 export type TrackLayers = { layers: number[]; failed: string[] };
-/** `id` is what a track stores: `<collection>/<folders>/<name>`. */
-export type SurgePatch = { id: string; name: string; category: string; collection: "User" | "Factory" | "Third party" };
-/** Pulsar's id for Surge XT, the one plugin whose patches can be picked here. */
+/** One of a plugin's own sounds. `id` is what a track stores: `<collection>/<folders>/<name>`; the collection is
+ *  "User", "Factory" or another the plugin has. */
+export type Patch = { id: string; name: string; category: string; collection: string };
+/** Pulsar's ids for Surge XT and Serum 2, the plugins whose own sounds can be picked here. */
 export const SURGE_ID = "clap:org.surge-synth-team.surge-xt";
+export const SERUM_ID = "vst3:56534558667350736572756D20320000";
+/** For each plugin whose sounds can be picked: what to call it, and what it calls its sounds. */
+export const PATCH_PLUGINS: Record<string, { name: string; noun: string; plural: string }> = {
+  [SURGE_ID]: { name: "Surge", noun: "patch", plural: "patches" },
+  [SERUM_ID]: { name: "Serum", noun: "preset", plural: "presets" },
+};
 
 const on = <T>(event: string, cb: (payload: T) => void): Promise<UnlistenFn> =>
   listen<T>(event, (e) => cb(e.payload));
@@ -37,6 +44,8 @@ const on = <T>(event: string, cb: (payload: T) => void): Promise<UnlistenFn> =>
 export const engine = {
   status: () => invoke<Status>("status"),
   instruments: () => invoke<InstrumentInfo[]>("instruments"),
+  /** Looks for installed plugins again (one installed since Pulsar started, say); then lists every instrument. */
+  rescanPlugins: () => invoke<InstrumentInfo[]>("rescan_plugins"),
   load: (id: string) => invoke<InstrumentInfo>("load_instrument", { id }),
   /** velocity 0 releases the key. With a `layer` (a track's, from setTrackSounds) it plays in that sound;
    *  without, wherever the key is routed, like the keyboard. */
@@ -45,7 +54,8 @@ export const engine = {
   setTrackSounds: (sounds: (TrackSound | null)[]) => invoke<TrackLayers>("set_track_sounds", { sounds }),
   /** Where keyboard playing goes: presses of these keys to their layer, every other key to `rest`. */
   setRoute: (rest: number, keys: [key: number, layer: number][]) => invoke("set_route", { rest, keys }),
-  surgePatches: () => invoke<SurgePatch[]>("surge_patches"),
+  /** A plugin's own sounds (none for a plugin not in PATCH_PLUGINS), read from its folders now. */
+  patches: (instrument: string) => invoke<Patch[]>("patches", { instrument }),
   pedal: (down: boolean) => invoke("pedal", { down }),
   setVolume: (db: number) => invoke("set_volume", { db }),
   setTouch: (touch: Touch) => invoke("set_touch", { touch }),

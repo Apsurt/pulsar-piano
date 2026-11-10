@@ -78,6 +78,17 @@ fn instruments(app: AppHandle, pulsar: State<Pulsar>) -> Result<Vec<InstrumentIn
     Ok(list)
 }
 
+/// Looks for installed plugins again (one installed since Pulsar started, say), then lists every instrument.
+/// Scanning loads each plugin file, so it runs off the main thread.
+#[tauri::command]
+async fn rescan_plugins(app: AppHandle) -> Result<Vec<InstrumentInfo>, String> {
+    let scanner = app.clone();
+    tauri::async_runtime::spawn_blocking(move || plugins::scan(&scanner))
+        .await
+        .map_err(|e| e.to_string())?;
+    instruments(app.clone(), app.state::<Pulsar>())
+}
+
 #[tauri::command]
 async fn load_instrument(app: AppHandle, id: String) -> Result<InstrumentInfo, String> {
     let pulsar = app.state::<Pulsar>();
@@ -374,6 +385,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             status,
             instruments,
+            rescan_plugins,
             load_instrument,
             note,
             pedal,
@@ -385,7 +397,7 @@ pub fn run() {
             plugins::open_plugin_editor,
             sounds::set_track_sounds,
             sounds::set_route,
-            sounds::surge_patches,
+            sounds::patches,
             check_update,
             install_update,
             songs::list_songs,

@@ -9,6 +9,9 @@ description = "Hosts CLAP instrument plugins (Surge XT and the like) as Pulsar i
 clack-extensions = { version = "0.2.0", features = ["clack-host", "gui", "log", "state"] }
 clack-host = "0.2.0"
 pulsar-engine = { path = "../engine" }
+# Serum 2's presets are zstd-compressed, with a JSON header.
+ruzstd = "0.8.3"
 serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
 # No bundled audio output or process isolation: Pulsar has its own engine.
 vst3-host = { version = "0.10.0", default-features = false }

@@ -1,26 +1,31 @@
 <script module lang="ts">
-  import { engine, type SurgePatch } from "./engine";
+  import { engine, type Patch } from "./engine";
 
-  /** Surge's patches as last read, kept so the browser opens on them at once while they're read again. */
-  let patchList: SurgePatch[] | null = null;
-  let reading: Promise<SurgePatch[]> | null = null;
-  /** Reads Surge's patch folders again (a patch saved in Surge since shows up); one read at a time. */
-  export function readPatches(): Promise<SurgePatch[]> {
-    reading ??= engine
-      .surgePatches()
-      .then((list) => (patchList = list))
-      .catch(() => patchList ?? [])
-      .finally(() => (reading = null));
-    return reading;
+  /** Each plugin's patches as last read, kept so the browser opens on them at once while they're read again. */
+  const patchLists = new Map<string, Patch[]>();
+  const reading = new Map<string, Promise<Patch[]>>();
+  /** Reads a plugin's patch folders again (one saved in the plugin since shows up); one read at a time each. */
+  export function readPatches(plugin: string): Promise<Patch[]> {
+    let read = reading.get(plugin);
+    if (!read) {
+      read = engine
+        .patches(plugin)
+        .then((list) => (patchLists.set(plugin, list), list))
+        .catch(() => patchLists.get(plugin) ?? [])
+        .finally(() => reading.delete(plugin));
+      reading.set(plugin, read);
+    }
+    return read;
   }
-  export const lastPatches = () => patchList;
+  export const lastPatches = (plugin: string) => patchLists.get(plugin) ?? null;
 </script>
 
 <script lang="ts">
-  // A track's sound: the app's (the default), any instrument, or for Surge XT one of its patches. A chip
-  // that opens a list right under it, so it works inside a sheet or a panel.
+  // A track's sound: the app's (the default), any instrument, or for Surge XT and Serum 2 one of their own
+  // patches / presets. A chip that opens a list right under it, so it works inside a sheet or a panel.
   import { sound as app } from "./app.svelte";
-  import { SURGE_ID, type InstrumentInfo } from "./engine";
+  import { PATCH_PLUGINS, type InstrumentInfo } from "./engine";
+  import RescanPlugins from "./RescanPlugins.svelte";
   import type { TrackSound } from "./songs";
 
   let {
@@ -31,29 +36,31 @@
   }: { value?: TrackSound; name: string; color: string; onchange: (sound: TrackSound | undefined) => void } = $props();
 
   let open = $state(false);
-  /** Browsing Surge's patches rather than the instruments. */
-  let browsing = $state(false);
+  /** The plugin whose patches are being browsed, rather than the instruments. */
+  let browsing = $state<string | null>(null);
+  const browsed = $derived(browsing ? PATCH_PLUGINS[browsing] : undefined);
   let query = $state("");
-  let patches = $state<SurgePatch[]>([]);
+  let patches = $state<Patch[]>([]);
   let openCategory = $state<string | null>(null);
 
   const sounds = $derived(app.instruments.filter((i) => i.kind !== "plugin"));
   const plugins = $derived(app.instruments.filter((i) => i.kind === "plugin"));
   const instrument = $derived(value ? app.instruments.find((i) => i.id === value.instrument) : undefined);
   const patchName = (id: string) => id.split("/").at(-1) ?? id;
+  const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
   /** What the chip says. */
   const label = $derived.by(() => {
     if (!value) return { main: "App sound", sub: "" };
-    if (value.patch) return { main: patchName(value.patch), sub: "Surge XT" };
+    if (value.patch) return { main: patchName(value.patch), sub: instrument?.name ?? PATCH_PLUGINS[value.instrument]?.name ?? "" };
     if (instrument) return { main: instrument.name, sub: instrument.kind === "plugin" ? "Its last sound" : "" };
     return { main: "Not installed", sub: value.instrument.replace(/^\w+:/, "") };
   });
 
   /** "Factory · Leads": a collection and the folders in it. */
-  const categoryOf = (p: SurgePatch) => (p.category ? `${p.collection} · ${p.category}` : p.collection);
+  const categoryOf = (p: Patch) => (p.category ? `${p.collection} · ${p.category}` : p.collection);
   const categories = $derived.by(() => {
-    const out = new Map<string, SurgePatch[]>();
+    const out = new Map<string, Patch[]>();
     for (const p of patches) {
       const c = categoryOf(p);
       if (!out.has(c)) out.set(c, []);
@@ -69,13 +76,13 @@
 
   function toggle() {
     open = !open;
-    browsing = false;
+    browsing = null;
     query = "";
   }
 
   function pick(next: TrackSound | undefined) {
     open = false;
-    browsing = false;
+    browsing = null;
     const same = next?.instrument === value?.instrument && next?.patch === value?.patch;
     if (!same) onchange(next);
   }
@@ -84,15 +91,19 @@
   let refreshing = $state(false);
 
   async function refresh() {
+    const plugin = browsing;
+    if (!plugin) return;
     refreshing = true;
-    patches = await readPatches();
+    const list = await readPatches(plugin);
+    if (browsing === plugin) patches = list;
     refreshing = false;
   }
 
-  /** Opens on the patches as last read (if any) and reads them again underneath. */
-  async function browse() {
-    browsing = true;
-    patches = lastPatches() ?? [];
+  /** Opens on the plugin's patches as last read (if any) and reads them again underneath. */
+  async function browse(plugin: string) {
+    browsing = plugin;
+    query = "";
+    patches = lastPatches(plugin) ?? [];
     const first = !patches.length;
     if (!first) openOnCurrent();
     await refresh();
@@ -101,7 +112,7 @@
 
   /** Opens the folder of the track's patch, or else the first one. */
   function openOnCurrent() {
-    const current = value?.patch ? patches.find((p) => p.id === value.patch) : undefined;
+    const current = value?.patch && value.instrument === browsing ? patches.find((p) => p.id === value.patch) : undefined;
     openCategory = current ? categoryOf(current) : (categories[0]?.[0] ?? null);
   }
 
@@ -129,15 +140,19 @@
           <span class="name">{i.name}</span><span class="kind">{i.kind === "builtin" ? "Built-in" : "SoundFont"}</span>
         </button>
       {/each}
-      {#if plugins.length}
-        <span class="group">Plugins</span>
+      <span class="group">Plugins <RescanPlugins /></span>
+      {#if !plugins.length}
+        <span class="empty">{app.scanning ? "Looking for plugins…" : "No plugins found"}</span>
+      {:else}
         {#each plugins as i (i.id)}
           <button role="radio" aria-checked={isOn(i)} class:on={isOn(i)} onclick={() => pick({ instrument: i.id })}>
             <span class="name">{i.name}</span><span class="kind">Its last sound</span>
           </button>
-          {#if i.id === SURGE_ID}
-            <button class="patches" class:on={!!value?.patch} onclick={browse}>
-              {value?.patch ? `Patch: ${patchName(value.patch)}` : "Pick a Surge patch…"}
+          {#if PATCH_PLUGINS[i.id]}
+            {@const kind = PATCH_PLUGINS[i.id]}
+            {@const chosen = value?.instrument === i.id ? value.patch : undefined}
+            <button class="patches" class:on={!!chosen} onclick={() => browse(i.id)}>
+              {chosen ? `${capital(kind.noun)}: ${patchName(chosen)}` : `Pick a ${kind.name} ${kind.noun}…`}
               <svg viewBox="0 0 6 10" aria-hidden="true"><path d="M1 1l4 4-4 4" /></svg>
             </button>
           {/if}
@@ -146,38 +161,39 @@
     </div>
   {/if}
 
-  {#if open && browsing}
+  {#if open && browsing && browsed}
+    {@const plugin = browsing}
     <div class="browser">
       <div class="head">
-        <button class="back" onclick={() => (browsing = false)} aria-label="Back to the instruments">
+        <button class="back" onclick={() => (browsing = null)} aria-label="Back to the instruments">
           <svg viewBox="0 0 6 10" aria-hidden="true"><path d="M5 1L1 5l4 4" /></svg>
         </button>
         <!-- svelte-ignore a11y_autofocus -->
-        <input type="search" placeholder="Search Surge's patches" bind:value={query} autofocus />
+        <input type="search" placeholder="Search {browsed.name}'s {browsed.plural}" bind:value={query} autofocus />
         <button
           class="refresh"
           class:spinning={refreshing}
           onclick={refresh}
           disabled={refreshing}
-          aria-label="Look for new patches"
-          title="Look for new patches"
+          aria-label="Look for new {browsed.plural}"
+          title="Look for new {browsed.plural}"
         >
           <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M10 6a4 4 0 1 1-1.2-2.85M10 1.5v2.5H7.5" /></svg>
         </button>
       </div>
-      <div class="list" role="radiogroup" aria-label="Surge patches">
-        {#snippet patch(p: SurgePatch, withCategory: boolean)}
-          {@const on = value?.patch === p.id}
-          <button role="radio" aria-checked={on} class:on onclick={() => pick({ instrument: SURGE_ID, patch: p.id })}>
+      <div class="list" role="radiogroup" aria-label="{browsed.name} {browsed.plural}">
+        {#snippet patch(p: Patch, withCategory: boolean)}
+          {@const on = value?.instrument === plugin && value.patch === p.id}
+          <button role="radio" aria-checked={on} class:on onclick={() => pick({ instrument: plugin, patch: p.id })}>
             <span class="name">{p.name}</span>
             {#if withCategory}<span class="kind">{categoryOf(p)}</span>{/if}
           </button>
         {/snippet}
         {#if !patches.length}
-          <span class="empty">{refreshing ? "Looking for Surge's patches…" : "No Surge patches found"}</span>
+          <span class="empty">{refreshing ? `Looking for ${browsed.name}'s ${browsed.plural}…` : `No ${browsed.name} ${browsed.plural} found`}</span>
         {:else if query.trim()}
           {#each matches as p (p.id)}{@render patch(p, true)}{:else}
-            <span class="empty">No patch called that</span>
+            <span class="empty">No {browsed.noun} called that</span>
           {/each}
         {:else}
           {#each categories as [category, list] (category)}
@@ -314,6 +330,9 @@
     color: var(--mist);
   }
   .group {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
     margin: 6px 2px 0;
     font-size: 11px;
     font-weight: 600;

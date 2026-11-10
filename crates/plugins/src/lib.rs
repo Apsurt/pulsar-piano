@@ -6,12 +6,16 @@
 
 mod host;
 mod instrument;
+mod patches;
 mod scan;
+mod serum;
 mod surge;
 mod vst3;
 
 pub use host::{GuiRequest, ParentWindow, PluginHost, Waker};
 pub use instrument::PluginInstrument;
+pub use patches::{Patch, patch_state, patches};
 pub use scan::{Format, ID_PREFIX, PluginInfo, is_plugin_id, scan};
-pub use surge::{SURGE_ID, SurgePatch, patch_state, surge_patches};
+pub use serum::SERUM_ID;
+pub use surge::SURGE_ID;
 pub use vst3::{VST3_PREFIX, Vst3Instrument};

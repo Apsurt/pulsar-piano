@@ -7,9 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc};
 
 use pulsar_engine::{Engine, InstrumentInfo};
-use pulsar_plugins::{
-    GuiRequest, ParentWindow, PluginHost, PluginInfo, SURGE_ID, patch_state, surge_patches,
-};
+use pulsar_plugins::{GuiRequest, ParentWindow, PluginHost, PluginInfo, patch_state};
 use pulsar_song::Sound;
 use tauri::{AppHandle, Emitter, Manager, PhysicalSize, WindowEvent};
 
@@ -138,8 +136,8 @@ pub fn load(app: &AppHandle, engine: &Arc<Engine>, id: &str) -> Result<Instrumen
     result.map(|()| info(&plugin))
 }
 
-/// Starts a copy of an installed plugin on an engine layer, to play a song's track: with one of Surge's
-/// patches if `sound` names one, else the plugin's last sound. Not on the main thread.
+/// Starts a copy of an installed plugin on an engine layer, to play a song's track: with one of its own
+/// patches (Surge's, Serum's presets) if `sound` names one, else the plugin's last sound. Not on the main thread.
 pub fn load_layer(
     app: &AppHandle,
     engine: &Arc<Engine>,
@@ -151,14 +149,7 @@ pub fn load_layer(
         .find(|p| p.id == sound.instrument)
         .ok_or("that plugin isn't installed")?;
     let state = match &sound.patch {
-        Some(id) if plugin.id == SURGE_ID => {
-            let patch = surge_patches()
-                .into_iter()
-                .find(|p| &p.id == id)
-                .ok_or_else(|| format!("Surge has no patch {id}"))?;
-            Some(patch_state(&patch)?)
-        }
-        Some(_) => return Err(format!("{} has no patches Pulsar can pick", plugin.name)),
+        Some(id) => Some(patch_state(&plugin.id, id)?),
         None => None,
     };
     let (engine, sample_rate) = (engine.clone(), engine.sample_rate());

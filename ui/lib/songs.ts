@@ -5,7 +5,7 @@ import type { Takes } from "./review";
 /** A part you can choose to play or leave out: a hand, a melody, an accompaniment. Without a `sound` it
  *  plays in the app's sound. */
 export type Track = { name: string; sound?: TrackSound };
-/** An instrument as `engine.instruments()` lists it and, for Surge XT, one of its patches (a SurgePatch id). */
+/** An instrument as `engine.instruments()` lists it and, for a plugin in PATCH_PLUGINS, one of its own sounds (a Patch id). */
 export type TrackSound = { instrument: string; patch?: string };
 /** `track` indexes Song.tracks. `finger`: which finger plays it, 1 (thumb) to 5 (little finger), if marked. */
 export type SongNote = { key: number; start: number; length: number; velocity: number; track: number; finger?: number };

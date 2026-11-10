@@ -5,7 +5,7 @@
 use std::sync::{Arc, Mutex};
 
 use pulsar_engine::{Engine, LAYERS};
-use pulsar_plugins::SurgePatch;
+use pulsar_plugins::Patch;
 use pulsar_song::Sound;
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
@@ -97,10 +97,11 @@ pub fn set_route(app: AppHandle, rest: u8, keys: Vec<(u8, u8)>) -> Result<(), St
     Ok(())
 }
 
-/// Surge XT's patches, for picking one for a track.
+/// The patches of a plugin (Surge XT's, Serum 2's presets) for picking one for a track; none for a plugin
+/// whose patches Pulsar can't list.
 #[tauri::command]
-pub async fn surge_patches() -> Result<Vec<SurgePatch>, String> {
-    tauri::async_runtime::spawn_blocking(pulsar_plugins::surge_patches)
+pub async fn patches(instrument: String) -> Result<Vec<Patch>, String> {
+    tauri::async_runtime::spawn_blocking(move || pulsar_plugins::patches(&instrument))
         .await
         .map_err(|e| e.to_string())
 }

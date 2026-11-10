@@ -34,7 +34,8 @@ impl Track {
 }
 
 /// A track's own sound: an instrument as the app lists them (`sf2:…`, `builtin:…`, `clap:…`, `vst3:…`)
-/// and, for Surge XT, one of its patches (by its id, `Factory/Leads/…`).
+/// and, for a plugin Pulsar can list the patches of (Surge XT, Serum 2), one of them (by its id,
+/// `Factory/Leads/…`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sound {
     pub instrument: String,

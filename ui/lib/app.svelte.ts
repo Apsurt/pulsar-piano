@@ -8,6 +8,8 @@ export const sound = $state({
   loading: null as string | null,
   volume: 0,
   touch: "normal" as Touch,
+  /** Looking for installed plugins again right now. */
+  scanning: false,
 });
 
 export const status = $state({
@@ -85,6 +87,19 @@ export async function refreshInstruments() {
     sound.instruments = await engine.instruments();
   } catch {
     // Keep the list we have; the engine reports real failures elsewhere.
+  }
+}
+
+/** Looks for installed plugins again, so one installed while Pulsar is open shows up without a restart. */
+export async function rescanPlugins() {
+  if (sound.scanning) return;
+  sound.scanning = true;
+  try {
+    sound.instruments = await engine.rescanPlugins();
+  } catch (e) {
+    showError(String(e));
+  } finally {
+    sound.scanning = false;
   }
 }
 
