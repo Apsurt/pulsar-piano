@@ -21,7 +21,16 @@ export type PracticeNote = {
 export type Chord = { start: number; notes: PracticeNote[] };
 
 /** A key you pressed during a pass, in song seconds. */
-export type PlayedNote = { key: number; velocity: number; start: number; end: number };
+export type PlayedNote = {
+  key: number;
+  velocity: number;
+  start: number;
+  end: number;
+  /** Wait mode: how long (real seconds) the song had been standing still when the key went down, and when it
+   *  came up; 0 if it was moving. Takes from older versions don't have them. */
+  startWait?: number;
+  endWait?: number;
+};
 /** Everything you played in one pass, for reviewing it against the song. */
 export type Recording = {
   mode: Mode;
@@ -107,6 +116,8 @@ export class Practice {
    *  again from there. */
   private take: PlayedNote[] = [];
   private readonly waits = new Map<number, number>();
+  /** Real seconds the song has been standing still where it is now, waiting for you. */
+  private stood = 0;
   private whole = true;
   /** Where these presses begin (song seconds), and how many there were at the last note you hit. */
   private takeFrom = 0;
@@ -327,6 +338,7 @@ export class Practice {
       const due = chord && chord.start < this.to ? chord : undefined;
       if (due && this.time >= due.start) this.waits.set(this.cursor, (this.waits.get(this.cursor) ?? 0) + dt);
       if (due && next >= due.start) next = due.start;
+      this.stood = next > this.time ? 0 : this.stood + dt;
     } else if (this.mode === "tempo") {
       const late = next - HIT_WINDOW * this.speed;
       while (this.cursor < this.chords.length && this.chords[this.cursor].start < late) {
@@ -356,6 +368,7 @@ export class Practice {
     if (this.finished || !this.playing || this.mode === "listen") return;
     this.take.push({ key, velocity, start: this.time, end: NaN });
     if (this.mode === "wait") {
+      this.take[this.take.length - 1].startWait = this.stood;
       const chord = this.nextChord();
       if (!chord) return;
       const soon = (chord.start - this.time) / this.speed <= EARLY;
@@ -390,7 +403,12 @@ export class Practice {
   /** A key came up: ends the press it belongs to, if this pass recorded one. */
   release(key: number) {
     const note = this.take.findLast((n) => n.key === key && Number.isNaN(n.end));
-    if (note) note.end = Math.max(note.start, this.time);
+    if (note) this.endPress(note);
+  }
+
+  private endPress(note: PlayedNote) {
+    note.end = Math.max(note.start, this.time);
+    if (note.startWait !== undefined) note.endWait = this.stood;
   }
 
   /** Jump to a song position; everything from there on is to be played again. */
@@ -427,6 +445,7 @@ export class Practice {
     this.takeHits = 0;
     this.takeFrom = this.time;
     this.waits.clear();
+    this.stood = 0;
     this.whole = whole;
   }
 
@@ -465,11 +484,12 @@ export class Practice {
   }
 
   private record(played: PlayedNote[], section: Recording["section"]): Recording {
+    for (const n of played) if (Number.isNaN(n.end)) this.endPress(n);
     return {
       mode: this.mode,
       speed: this.speed,
       tracks: [...this.played].sort((a, b) => a - b),
-      played: played.map((n) => ({ ...n, end: Number.isNaN(n.end) ? this.time : n.end })),
+      played: played.map((n) => ({ ...n })),
       waits: [...this.waits].map(([chord, seconds]) => ({ start: this.chords[chord].start, seconds })),
       ...(section ? { section } : {}),
     };

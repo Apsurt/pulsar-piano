@@ -8,6 +8,7 @@
   import { engine } from "./engine";
   import { NotePlayer, type Playable } from "./player";
   import type { Practice } from "./practice";
+  import { Replay } from "./replay";
   import { expectedFor, review, type Take, type Takes } from "./review";
   import { formatTime } from "./songs";
 
@@ -75,12 +76,16 @@
     return [short && `${short} let go too soon`, long && `${long} held too long`].filter(Boolean).join(", ");
   });
 
-  // ---- Playback: your take, the song, or both, at the speed the take was played -------------------------
+  // ---- Playback: your take, the song, or both, at the speed the take was played. With your take, the song
+  // waits where it waited for you ------------------------------------------------------------------------
 
   type Source = "take" | "song" | "both";
   let source = $state<Source>("take");
   let playing = $state(false);
-  let playhead = $state<number | null>(null);
+  /** Where playback is. Your take runs on its own clock, with your hesitations in it; the song alone doesn't. */
+  let position = $state<number | null>(null);
+  const replay = $derived(new Replay(source === "song" ? null : (take?.recording ?? null)));
+  const playhead = $derived(position === null ? null : replay.songTime(position));
   const player = new NotePlayer((key, velocity, layer) => engine.note(key, velocity, layer).catch(() => {}));
 
   /** Whether a song time is in the part that was played: all of it, unless the take has a section. */
@@ -92,20 +97,26 @@
     take
       ? practice.notes
           .filter((n) => take.recording.tracks.includes(n.track) && inPart(n.start))
-          .map(({ key, velocity, start, end, track }) => ({ key, velocity, start, end, layer: layerOf(track) }))
+          .map(({ key, velocity, start, end, track }) => ({
+            key,
+            velocity,
+            start: replay.at(start),
+            end: replay.at(end),
+            layer: layerOf(track),
+          }))
       : [],
   );
   /** Your take, in the sound you played it in: the first of its tracks'. */
   const takeNotes = $derived.by(() => {
     if (!take) return [];
     const layer = layerOf(Math.min(...take.recording.tracks));
-    return take.recording.played.map((n) => ({ ...n, layer }));
+    return replay.played.map((n) => ({ ...n, layer }));
   });
   const notesFor = (s: Source): Playable[] =>
     s === "take" ? takeNotes : s === "song" ? songNotes : [...takeNotes, ...songNotes];
-  /** From just before the first note to just after the last, in song seconds. */
+  /** From just before the first note to just after the last, on the playback clock. */
   const range = $derived.by(() => {
-    const all = notesFor("both");
+    const all = source === "song" ? songNotes : [...takeNotes, ...songNotes];
     return {
       start: (all.length ? Math.min(...all.map((n) => n.start)) : 0) - 0.3,
       end: Math.max(0, ...all.map((n) => n.end)) + 0.3,
@@ -123,18 +134,20 @@
       player.setNotes(notesFor(source));
       player.seek(range.start);
       playing = false;
-      playhead = range.start;
+      position = range.start;
     });
   });
 
   function setSource(s: Source) {
+    const at = replay.songTime(player.time);
     source = s;
     player.setNotes(notesFor(s));
+    seek(replay.at(at));
   }
 
-  function seek(time: number) {
-    player.seek(time);
-    playhead = time;
+  function seek(at: number) {
+    player.seek(at);
+    position = at;
   }
 
   /** Play or pause (the ▶ pad and Space do this while the review is open). */
@@ -155,7 +168,7 @@
       player.update(Math.min(0.1, (now - last) / 1000));
       last = now;
       if (player.playing) {
-        playhead = player.time;
+        position = player.time;
         if (player.time >= range.end) {
           player.pause();
           playing = false;
@@ -235,7 +248,7 @@
       </div>
     </div>
 
-    <ReviewRoll review={result} bars={practice.bars} {mode} {playhead} onseek={seek} />
+    <ReviewRoll review={result} bars={practice.bars} {mode} {playhead} onseek={(time) => seek(replay.at(time))} />
 
     <div class="transport">
       <button class="round" onclick={togglePlayback} aria-label={playing ? "Pause playback" : "Play back"} title="Space or ▶ pad">
@@ -245,14 +258,14 @@
           <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path class="fill" d="M8 5l11 7-11 7z" /></svg>
         {/if}
       </button>
-      <span class="mono dim time">{clock(playhead ?? range.start)}</span>
+      <span class="mono dim time">{clock(position ?? range.start)}</span>
       <input
         class="scrub"
         type="range"
         min={range.start}
         max={range.end}
         step="0.01"
-        value={playhead ?? range.start}
+        value={position ?? range.start}
         oninput={(e) => seek(Number(e.currentTarget.value))}
         aria-label="Playback position"
       />
