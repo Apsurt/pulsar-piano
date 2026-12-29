@@ -1,3 +1,4 @@
+mod piano;
 mod plugins;
 mod settings;
 mod sheet;
@@ -359,6 +360,7 @@ pub fn run() {
             let settings = Settings::load(&settings_path);
             app.manage(sheet::Drawer::default());
             app.manage(plugins::Installed::default());
+            app.manage(piano::Download::default());
             app.manage(sounds::Layers::default());
             plugins::init(app.handle(), data.join("plugins"));
 
@@ -388,6 +390,7 @@ pub fn run() {
             status,
             instruments,
             rescan_plugins,
+            plugins::scanning_plugins,
             load_instrument,
             note,
             pedal,
@@ -396,6 +399,7 @@ pub fn run() {
             set_key_filter,
             set_strips_as_controls,
             open_sounds_folder,
+            piano::download_piano,
             plugins::open_plugin_editor,
             sounds::set_track_sounds,
             sounds::set_route,

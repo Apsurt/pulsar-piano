@@ -2,12 +2,14 @@
   // Pick the instrument and set the volume. Used in sheets and in Settings.
   import RescanPlugins from "./RescanPlugins.svelte";
   import Segmented from "./Segmented.svelte";
-  import { chooseInstrument, played, setTouch, setVolume, showError, sound } from "./app.svelte";
+  import { chooseInstrument, getPiano, played, setTouch, setVolume, showError, sound } from "./app.svelte";
   import { engine, type InstrumentInfo } from "./engine";
 
   // Plugins (Surge XT and the like) get their own group, after the sounds that come with Pulsar.
   const sounds = $derived(sound.instruments.filter((i) => i.kind !== "plugin"));
   const plugins = $derived(sound.instruments.filter((i) => i.kind === "plugin"));
+
+  const hasPiano = $derived(sound.instruments.some((i) => i.kind === "soundfont"));
 
   const kindLabel = (i: InstrumentInfo) =>
     sound.loading === i.id ? "Loading…" : i.kind === "builtin" ? "Built-in" : i.kind === "plugin" ? "Plugin" : "SoundFont";
@@ -39,6 +41,19 @@
     </button>
   {/snippet}
   <div class="list" role="radiogroup" aria-label="Instrument">
+    {#if sound.instruments.length && !hasPiano}
+      <button
+        class="piano"
+        class:busy={sound.piano !== null}
+        style:--done="{(sound.piano ?? 0) * 100}%"
+        disabled={sound.piano !== null}
+        onclick={getPiano}
+        title="YDP Grand, by FreePats and Zenph Studios (CC BY 3.0)"
+      >
+        <span class="name">{sound.piano === null ? "Get a grand piano" : sound.piano < 1 ? "Downloading…" : "Unpacking…"}</span>
+        <span class="mono">{sound.piano === null ? "37 MB" : `${Math.round(sound.piano * 100)}%`}</span>
+      </button>
+    {/if}
     {#each sounds as instrument (instrument.id)}{@render choice(instrument)}{/each}
     <span class="group">Plugins <RescanPlugins /></span>
     {#each plugins as instrument (instrument.id)}
@@ -164,6 +179,26 @@
     padding: 4px 2px;
     font-size: 12px;
     color: var(--mist);
+  }
+  .list .piano {
+    position: relative;
+    overflow: hidden;
+    border-color: color-mix(in srgb, var(--tint) 45%, transparent);
+    color: var(--tint);
+  }
+  .list .piano.busy {
+    opacity: 1;
+  }
+  .list .piano > * {
+    position: relative;
+  }
+  .list .piano::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    width: var(--done);
+    background: color-mix(in srgb, var(--tint) 18%, transparent);
+    transition: width 200ms ease-out;
   }
   .add {
     justify-self: start;

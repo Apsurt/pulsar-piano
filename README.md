@@ -51,6 +51,16 @@ To see what a song turns into without the app:
 cargo run -p pulsar-score --example engrave -- src-tauri/resources/lilypond.tar.gz out song.json
 ```
 
+## Sounds and plugins
+
+A new install has only the built-in synth. The Sound panel offers a grand piano to download (`src-tauri/src/piano.rs`:
+[YDP Grand](https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html) by FreePats, CC BY 3.0); any other `.sf2`
+can go in the sounds folder.
+
+CLAP and VST3 instruments are found in their standard folders, and remembered in the cache folder until their files
+change. The Mac app is built without the hardened runtime: with it, macOS won't let an app that isn't notarized load
+other companies' plugins.
+
 ## Release
 
 ```bash

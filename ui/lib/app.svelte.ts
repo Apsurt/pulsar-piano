@@ -8,8 +8,10 @@ export const sound = $state({
   loading: null as string | null,
   volume: 0,
   touch: "normal" as Touch,
-  /** Looking for installed plugins again right now. */
+  /** Looking for installed plugins right now: after starting, or because you asked. */
   scanning: false,
+  /** How much of the piano has been downloaded (0 to 1), while it is. */
+  piano: null as number | null,
 });
 
 export const status = $state({
@@ -95,13 +97,27 @@ export async function refreshInstruments() {
 /** Looks for installed plugins again, so one installed while Pulsar is open shows up without a restart. */
 export async function rescanPlugins() {
   if (sound.scanning) return;
-  sound.scanning = true;
+  sound.scanning = true; // The engine says when it's done.
   try {
     sound.instruments = await engine.rescanPlugins();
   } catch (e) {
     showError(String(e));
-  } finally {
     sound.scanning = false;
+  }
+}
+
+/** Downloads a real piano for an install that has none, and plays it. */
+export async function getPiano() {
+  if (sound.piano !== null) return;
+  sound.piano = 0;
+  try {
+    const id = await engine.downloadPiano();
+    await refreshInstruments();
+    chooseInstrument(id);
+  } catch (e) {
+    showError(String(e));
+  } finally {
+    sound.piano = null;
   }
 }
 

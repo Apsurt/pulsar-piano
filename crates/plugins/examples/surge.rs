@@ -11,7 +11,7 @@ const BLOCK: usize = 512;
 
 fn main() -> Result<(), String> {
     let wanted = std::env::args().nth(1).unwrap_or_else(|| "Surge XT".into());
-    let plugins = scan();
+    let plugins = scan(None);
     for p in &plugins {
         println!("found {} by {} ({})", p.name, p.vendor, p.id);
     }

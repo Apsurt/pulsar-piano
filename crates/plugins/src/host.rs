@@ -362,7 +362,7 @@ impl PluginHost {
     }
 
     /// Opens the plugin's own editor inside `parent`, a native window the caller made and owns. Returns the
-    /// size (in physical pixels) to make that window.
+    /// size (in physical pixels; on a Mac, in points) to make that window.
     ///
     /// # Safety
     /// `parent` must stay valid until [`close_editor`](Self::close_editor), or until a

@@ -4,12 +4,13 @@
 
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 use pulsar_engine::{Engine, InstrumentInfo};
 use pulsar_plugins::{GuiRequest, ParentWindow, PluginHost, PluginInfo, patch_state};
 use pulsar_song::Sound;
-use tauri::{AppHandle, Emitter, Manager, PhysicalSize, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 
 use crate::InstrumentState;
 
@@ -24,7 +25,12 @@ thread_local! {
 
 /// The installed plugins, once scanned. Scanning loads each one, so it happens in the background at start.
 #[derive(Default)]
-pub struct Installed(pub Mutex<Option<Vec<PluginInfo>>>);
+pub struct Installed {
+    list: Mutex<Option<Vec<PluginInfo>>>,
+    /// Held while scanning: plugins can crash when two scans load them at the same time.
+    one_scan: Mutex<()>,
+    scanning: AtomicBool,
+}
 
 pub fn is_plugin(id: &str) -> bool {
     pulsar_plugins::is_plugin_id(id)
@@ -41,7 +47,7 @@ pub fn info(plugin: &PluginInfo) -> InstrumentInfo {
 /// What's installed so far (nothing until the scan at start has finished).
 pub fn installed(app: &AppHandle) -> Vec<PluginInfo> {
     app.state::<Installed>()
-        .0
+        .list
         .lock()
         .ok()
         .and_then(|list| list.clone())
@@ -61,9 +67,22 @@ pub fn init(app: &AppHandle, state_dir: PathBuf) {
     }
 }
 
-/// Finds the installed plugins (slow: run off the main thread), keeps the list and tells the UI.
+/// Finds the installed plugins (slow the first time: run off the main thread), keeps the list and tells the
+/// UI. A second scan waits for the first.
 pub fn scan(app: &AppHandle) {
-    let found = pulsar_plugins::scan();
+    let state = app.state::<Installed>();
+    let _one = state.one_scan.lock().unwrap_or_else(|e| e.into_inner());
+    let tell = |scanning: bool| {
+        state.scanning.store(scanning, Ordering::Relaxed);
+        let _ = app.emit("scanning", scanning);
+    };
+    tell(true);
+    let seen = app
+        .path()
+        .app_cache_dir()
+        .ok()
+        .map(|dir| dir.join("plugins.json"));
+    let found = pulsar_plugins::scan(seen.as_deref());
     eprintln!(
         "plugins: {}",
         found
@@ -72,10 +91,17 @@ pub fn scan(app: &AppHandle) {
             .collect::<Vec<_>>()
             .join(", ")
     );
-    if let Ok(mut list) = app.state::<Installed>().0.lock() {
+    if let Ok(mut list) = state.list.lock() {
         *list = Some(found);
     }
     let _ = app.emit("instruments", ());
+    tell(false);
+}
+
+/// Whether Pulsar is looking for plugins right now.
+#[tauri::command]
+pub fn scanning_plugins(installed: State<Installed>) -> bool {
+    installed.scanning.load(Ordering::Relaxed)
 }
 
 /// Runs `f` with the host, on the main thread (where this must be called).
@@ -182,7 +208,7 @@ fn service(app: &AppHandle) {
         };
         match request {
             GuiRequest::Resize { width, height, .. } => {
-                let _ = window.set_size(PhysicalSize::new(width, height));
+                let _ = window.set_size(editor_size(width, height));
             }
             GuiRequest::Closed { .. } => {
                 let _ = window.destroy();
@@ -218,7 +244,7 @@ pub fn open_plugin_editor(app: AppHandle) -> Result<(), String> {
             return Err(e);
         }
     };
-    let _ = window.set_size(PhysicalSize::new(width, height));
+    let _ = window.set_size(editor_size(width, height));
     let _ = window.show();
     let _ = window.set_focus();
     // VST3 editors ask to be resized by being asked: check now and then while this one is open.
@@ -250,9 +276,25 @@ fn parent_window(window: &tauri::Window) -> Result<ParentWindow, String> {
     ))
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn parent_window(window: &tauri::Window) -> Result<ParentWindow, String> {
+    Ok(ParentWindow::Cocoa(
+        window.ns_view().map_err(|e| e.to_string())?,
+    ))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn parent_window(_window: &tauri::Window) -> Result<ParentWindow, String> {
-    Err("plugin editors only open on Windows for now".into())
+    Err("plugin editors only open on Windows and Mac for now".into())
+}
+
+/// The size an editor gives, as the platform counts it: Macs in points, the others in pixels.
+fn editor_size(width: u32, height: u32) -> tauri::Size {
+    if cfg!(target_os = "macos") {
+        tauri::LogicalSize::new(width, height).into()
+    } else {
+        tauri::PhysicalSize::new(width, height).into()
+    }
 }
 
 /// Saves every plugin's sound; for when the app is closing (on the main thread).

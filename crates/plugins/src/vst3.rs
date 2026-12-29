@@ -3,7 +3,7 @@
 //! [`Instrument`]. Here processor and editor are one object behind a lock, so the audio thread only ever
 //! *tries* the lock, and plays a block of silence if the editor has it at that moment (opening, say).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use pulsar_engine::{Instrument, MAX_BLOCK, MidiEvent};
@@ -21,24 +21,29 @@ const PENDING: usize = 256;
 
 pub(crate) type Shared = Arc<Mutex<Plugin>>;
 
-/// The VST3 instruments installed here (any plugin, by default folder, that takes MIDI and makes sound).
-pub(crate) fn scan() -> Vec<PluginInfo> {
-    let Ok(mut host) = Vst3Host::builder().scan_default_paths().build() else {
-        return Vec::new();
-    };
-    host.discover_plugins()
+/// The VST3 files in the standard folders.
+pub(crate) fn files() -> Vec<PathBuf> {
+    Vst3Host::builder()
+        .scan_default_paths()
+        .build()
+        .map(|host| host.scan_plugin_paths())
         .unwrap_or_default()
-        .into_iter()
-        .filter(|p| p.category.contains("Instrument") && p.has_midi_input && p.audio_outputs > 0)
-        .map(|p| PluginInfo {
-            id: format!("{VST3_PREFIX}{}", p.uid),
-            name: p.name,
-            vendor: p.vendor,
-            plugin_id: p.uid,
-            path: p.path,
-            format: Format::Vst3,
-        })
-        .collect()
+}
+
+/// The instrument in a VST3 file, if it's one (it takes MIDI and makes sound). `None` if it won't load.
+pub(crate) fn read(path: &Path) -> Option<Vec<PluginInfo>> {
+    let p = vst3_host::discovery::get_plugin_info(path).ok()?;
+    if !p.category.contains("Instrument") || !p.has_midi_input || p.audio_outputs == 0 {
+        return Some(Vec::new());
+    }
+    Some(vec![PluginInfo {
+        id: format!("{VST3_PREFIX}{}", p.uid),
+        name: p.name,
+        vendor: p.vendor,
+        plugin_id: p.uid,
+        path: p.path,
+        format: Format::Vst3,
+    }])
 }
 
 /// Loads `path` ready to play at `sample_rate`, with `state` (its last sound) if given.

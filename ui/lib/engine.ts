@@ -46,6 +46,8 @@ export const engine = {
   instruments: () => invoke<InstrumentInfo[]>("instruments"),
   /** Looks for installed plugins again (one installed since Pulsar started, say); then lists every instrument. */
   rescanPlugins: () => invoke<InstrumentInfo[]>("rescan_plugins"),
+  /** Whether Pulsar is looking for plugins right now, as it does after starting. */
+  scanningPlugins: () => invoke<boolean>("scanning_plugins"),
   load: (id: string) => invoke<InstrumentInfo>("load_instrument", { id }),
   /** velocity 0 releases the key. With a `layer` (a track's, from setTrackSounds) it plays in that sound;
    *  without, wherever the key is routed, like the keyboard. */
@@ -63,6 +65,8 @@ export const engine = {
   setKeyFilter: (keys: number[] | null) => invoke("set_key_filter", { keys }),
   /** On: the keyboard's pitch bend and mod wheel (touch strips) only come here, they don't change the sound. */
   setStripsAsControls: (on: boolean) => invoke("set_strips_as_controls", { on }),
+  /** Downloads a real piano (37 MB) into the sounds folder; gives its instrument id. */
+  downloadPiano: () => invoke<string>("download_piano"),
   openSoundsFolder: () => invoke("open_sounds_folder"),
   /** Opens the current plugin's own editor in its own window. */
   openPluginEditor: () => invoke("open_plugin_editor"),
@@ -75,6 +79,10 @@ export const engine = {
   onInstrument: (cb: (state: InstrumentState) => void) => on("instrument", cb),
   /** The list of instruments changed (the plugins installed here have been found). */
   onInstruments: (cb: () => void) => on("instruments", cb),
+  /** How much of the piano has arrived, 0 to 1. */
+  onPiano: (cb: (progress: number) => void) => on("piano", cb),
+  /** Pulsar started (true) or finished looking for plugins. */
+  onScanning: (cb: (scanning: boolean) => void) => on("scanning", cb),
   /** CCs to act on: transport pads ("control" port) and faders/knobs ("keyboard" port). */
   onControl: (cb: (control: { controller: number; value: number; port: "control" | "keyboard" }) => void) =>
     on("control", cb),

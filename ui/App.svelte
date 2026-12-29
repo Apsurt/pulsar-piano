@@ -117,6 +117,8 @@
       engine.onPedal((isDown) => (live.sustain = played.sustain = isDown)),
       engine.onDevices((devices) => (status.devices = devices)),
       engine.onInstruments(() => refreshInstruments()),
+      engine.onPiano((progress) => (sound.piano = progress)),
+      engine.onScanning((scanning) => (sound.scanning = scanning)),
       engine.onInstrument((s) => {
         if (s.state === "loading") sound.loading = s.instrument.id;
         if (s.state === "ready") sound.current = s.instrument.id;
@@ -146,6 +148,10 @@
       })
       .catch((e) => (status.fatal = String(e)));
     refreshInstruments();
+    engine
+      .scanningPlugins()
+      .then((scanning) => (sound.scanning = scanning))
+      .catch(() => {});
     engine
       .checkUpdate()
       .then((v) => (status.update = v))
