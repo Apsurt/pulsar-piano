@@ -196,3 +196,114 @@ describe("practicing a section", () => {
     expect(p.finished).toBe(true);
   });
 });
+
+describe("stopping part of the way", () => {
+  // Four notes, one a second.
+  const song: Song = {
+    version: 2,
+    title: "t",
+    artist: "",
+    tempos: [{ beat: 0, bpm: 60 }],
+    time_signatures: [{ beat: 0, numerator: 4, denominator: 4 }],
+    tracks: [{ name: "Piano" }],
+    notes: [60, 62, 64, 65].map((key, start) => ({ key, start, length: 1, velocity: 90, track: 0 })),
+  };
+  const run = (p: Practice, seconds: number) => {
+    for (let t = 0; t < seconds; t += 0.01) p.update(0.01);
+  };
+  const four = () => {
+    const p = new Practice(song, 0);
+    const passes: Recording[] = [];
+    p.onPass = (r) => passes.push(r);
+    p.mode = "tempo";
+    p.playing = true;
+    return { p, passes };
+  };
+  const tap = (p: Practice, key: number) => {
+    p.press(key);
+    run(p, 0.8);
+    p.release(key);
+    run(p, 0.2);
+  };
+  const score = (p: Practice, r: Recording) => review(expectedFor(p.notes, r), r).score;
+
+  it("reviews what you got through, not what went by while you reached for the button", () => {
+    const { p, passes } = four();
+    tap(p, 60);
+    tap(p, 62);
+    run(p, 1.5);
+    p.press(30);
+    p.stop();
+    expect(passes).toHaveLength(1);
+    expect(passes[0].section?.from).toBe(0);
+    expect(passes[0].section?.to).toBeCloseTo(2);
+    expect(score(p, passes[0])).toMatchObject({ overall: 100, notes: { hit: 2, total: 2 }, extra: 0 });
+    // Never the best: that's for the whole song. And it's back at the start.
+    expect(addPass(noTakes(), { at: 1, recording: passes[0], score: score(p, passes[0]) })).toBe(false);
+    expect([p.time, p.playing]).toEqual([p.startTime, false]);
+    p.stop();
+    expect(passes).toHaveLength(1);
+  });
+
+  it("counts the notes you missed on the way", () => {
+    const { p, passes } = four();
+    tap(p, 60);
+    run(p, 1);
+    p.press(61);
+    tap(p, 64);
+    p.stop();
+    expect(score(p, passes[0])).toMatchObject({ notes: { hit: 2, total: 3 }, extra: 1 });
+  });
+
+  it("works while waiting for you, and when paused first", () => {
+    const { p, passes } = four();
+    p.setMode("wait");
+    p.playing = true;
+    tap(p, 60);
+    tap(p, 62);
+    run(p, 3);
+    p.playing = false;
+    p.stop();
+    expect(score(p, passes[0]).notes).toEqual({ hit: 2, total: 2 });
+  });
+
+  it("starts from where you jumped to", () => {
+    const { p, passes } = four();
+    tap(p, 60);
+    p.seek(2);
+    tap(p, 64);
+    p.stop();
+    expect(passes[0].section?.from).toBe(2);
+    expect(passes[0].played.map((n) => n.key)).toEqual([64]);
+    expect(score(p, passes[0]).notes).toEqual({ hit: 1, total: 1 });
+  });
+
+  it("is a full pass once the last note is played", () => {
+    const { p, passes } = four();
+    for (const key of [60, 62, 64]) tap(p, key);
+    p.press(65);
+    run(p, 0.5);
+    p.stop();
+    expect(passes[0].section).toBeUndefined();
+    expect(score(p, passes[0]).notes).toEqual({ hit: 4, total: 4 });
+  });
+
+  it("has nothing to review if you hit nothing, only listened, or already finished", () => {
+    const { p, passes } = four();
+    run(p, 1.5);
+    p.press(30);
+    p.stop();
+    expect(passes).toHaveLength(0);
+    p.setMode("listen");
+    p.playing = true;
+    run(p, 1);
+    p.stop();
+    p.setMode("tempo");
+    p.playing = true;
+    p.press(60);
+    run(p, 5);
+    expect([p.finished, passes.length]).toEqual([true, 1]);
+    p.stop();
+    expect(passes).toHaveLength(1);
+  });
+});

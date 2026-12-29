@@ -47,7 +47,7 @@
     const keys = all.map((n) => n.key);
     const ends = all.map((n) => ("played" in n && n.played ? Math.max(n.end, n.played.end) : n.end));
     return {
-      start: Math.min(0, ...all.map((n) => n.start)) - AIR,
+      start: (all.length ? Math.min(...all.map((n) => n.start)) : 0) - AIR,
       end: Math.max(0, ...ends) + AIR,
       low: (keys.length ? Math.min(...keys) : 60) - 1,
       high: (keys.length ? Math.max(...keys) : 72) + 1,

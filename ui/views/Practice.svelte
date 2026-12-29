@@ -97,7 +97,7 @@
   let passes = $state(0);
   let lastScore = $state<number | null>(null);
 
-  // ---- Takes: every full pass is recorded and scored; the latest, the best and the ones you keep are saved.
+  // ---- Takes: every full pass, or the part you played before stopping, is recorded and scored; the latest, the best and the ones you keep are saved.
   let takes = $state<Takes>(noTakes());
   let lastTake = $state<Take | null>(null);
   let lastTakeAt = 0;
@@ -122,8 +122,16 @@
     saveTakes();
     if (keepNext || best) show(keepNext ? "Take kept" : "New best");
     keepNext = false;
-    if (!practice.loop) reviewing = true;
+    if (!practice.loop && !stopping) reviewing = true;
   };
+
+  /** Stopping part of the way (often to try again) scores what you played, but only the Review button opens it. */
+  let stopping = false;
+  function stop() {
+    stopping = true;
+    practice.stop();
+    stopping = false;
+  }
 
   // ---- Part of the song: the left touch strip moves the start, the right one sets the end -----------------
 
@@ -220,7 +228,7 @@
         else toggle();
       } else if (action === "stop") {
         if (reviewing) reviewing = false;
-        else practice.restart();
+        else stop();
       } else if (action === "loop") setLoop(!loop);
       else if (action === "record") recordPad();
     });
@@ -622,6 +630,9 @@
     <span class="paused dim">Space or ▶ pad to {mode === "listen" ? "listen" : "play"}</span>
     {#if time > practice.startTime + 0.01}
       <button class="link" onclick={() => practice.restart()}>Start over</button>
+    {:else if lastTake && !loop && mode !== "listen"}
+      <span class="chip done">Last · {lastTake.score.overall}%</span>
+      <button class="link" onclick={() => (reviewing = true)}>Review</button>
     {/if}
   {/if}
   {#if mode === "listen"}

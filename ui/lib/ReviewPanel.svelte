@@ -83,10 +83,15 @@
   let playhead = $state<number | null>(null);
   const player = new NotePlayer((key, velocity, layer) => engine.note(key, velocity, layer).catch(() => {}));
 
+  /** Whether a song time is in the part that was played: all of it, unless the take has a section. */
+  const inPart = (t: number) => {
+    const { from = -Infinity, to = Infinity } = take?.recording.section ?? {};
+    return t >= from - 0.001 && t < to;
+  };
   const songNotes = $derived(
     take
       ? practice.notes
-          .filter((n) => take.recording.tracks.includes(n.track))
+          .filter((n) => take.recording.tracks.includes(n.track) && inPart(n.start))
           .map(({ key, velocity, start, end, track }) => ({ key, velocity, start, end, layer: layerOf(track) }))
       : [],
   );
@@ -102,7 +107,7 @@
   const range = $derived.by(() => {
     const all = notesFor("both");
     return {
-      start: Math.min(0, ...all.map((n) => n.start)) - 0.3,
+      start: (all.length ? Math.min(...all.map((n) => n.start)) : 0) - 0.3,
       end: Math.max(0, ...all.map((n) => n.end)) + 0.3,
     };
   });

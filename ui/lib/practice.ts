@@ -22,7 +22,7 @@ export type Chord = { start: number; notes: PracticeNote[] };
 
 /** A key you pressed during a pass, in song seconds. */
 export type PlayedNote = { key: number; velocity: number; start: number; end: number };
-/** Everything you played in one full pass, for reviewing it against the song. */
+/** Everything you played in one pass, for reviewing it against the song. */
 export type Recording = {
   mode: Mode;
   speed: number;
@@ -87,7 +87,8 @@ export class Practice {
   readonly wrongAt = new Float64Array(128);
   /** Plays a note out loud (velocity 0 releases it) in its track's sound: the notes Pulsar plays go out here. */
   sound: ((key: number, velocity: number, track: number) => void) | null = null;
-  /** Called with what you played when a full pass ends (from the start, not seeked or listened to). */
+  /** Called with what you played when a full pass ends (from the start, not seeked or listened to), or when
+   *  you stop part of the way: then `section` is the part you got through. */
   onPass: ((recording: Recording) => void) | null = null;
 
   /** First chord not yet finished (wait mode) or not yet passed (tempo mode). */
@@ -97,10 +98,14 @@ export class Practice {
   private readonly sounding = new Set<PracticeNote>();
   private autoCursor = 0;
   /** This pass so far: your presses (`end` NaN while held), the waits by chord index, and whether
-   *  it's still a full pass (it started at the beginning and nothing jumped). */
+   *  it's still a full pass (it started at the beginning and nothing jumped). After a jump it all starts
+   *  again from there. */
   private take: PlayedNote[] = [];
   private readonly waits = new Map<number, number>();
   private whole = true;
+  /** Where these presses begin (song seconds), and how many there were at the last note you hit. */
+  private takeFrom = 0;
+  private takeHits = 0;
 
   constructor(song: Song, leadIn = DEFAULT_LEAD_IN) {
     this.notes = song.notes.map((n) => ({
@@ -304,6 +309,7 @@ export class Practice {
       if (note) {
         note.state = "hit";
         this.hits++;
+        this.takeHits = this.take.length;
       } else {
         this.miss(key);
       }
@@ -321,6 +327,7 @@ export class Practice {
     if (best) {
       best.state = "hit";
       this.hits++;
+      this.takeHits = this.take.length;
     } else {
       this.miss(key);
     }
@@ -336,13 +343,7 @@ export class Practice {
   seek(time: number) {
     this.time = Math.min(Math.max(time, Math.min(this.startTime, this.firstNote - this.leadIn * this.speed)), this.duration);
     // Back at the start is a fresh pass; anywhere else, this pass is no longer a full one.
-    if (this.time <= this.startTime + 1e-6) {
-      this.take = [];
-      this.waits.clear();
-      this.whole = true;
-    } else {
-      this.whole = false;
-    }
+    this.newTake(this.time <= this.startTime + 1e-6);
     for (const n of this.notes) if (n.start >= this.time - 0.001) n.state = "pending";
     this.recount();
     this.cursor = this.chords.findIndex((c) => c.start >= this.time - 0.001);
@@ -359,6 +360,22 @@ export class Practice {
     this.seek(this.startTime);
   }
 
+  /** Stops and goes back to the start. What you played since the start (or since you last jumped) goes to
+   *  `onPass`, unless you hadn't hit a note yet. */
+  stop() {
+    const played = this.soFar();
+    this.restart();
+    if (played) this.onPass?.(played);
+  }
+
+  private newTake(whole: boolean) {
+    this.take = [];
+    this.takeHits = 0;
+    this.takeFrom = this.time;
+    this.waits.clear();
+    this.whole = whole;
+  }
+
   setMode(mode: Mode) {
     this.mode = mode;
     this.seek(this.time);
@@ -369,19 +386,38 @@ export class Practice {
     this.played = this.validTracks(tracks);
     this.recount();
     // A pass played on different tracks part of the way can't be compared fairly.
-    if (this.time > this.startTime + 1e-6) this.whole = false;
+    if (this.time > this.startTime + 1e-6) this.newTake(false);
   }
 
   /** What this pass recorded, or null if it wasn't a full pass you played. Held keys end now. */
   private recording(): Recording | null {
     if (!this.whole || this.mode === "listen") return null;
+    return this.record(this.take, this.hasSection ? { from: this.from, to: this.to } : undefined);
+  }
+
+  /** What you played of an unfinished pass, up to the last note you hit: what went by while you reached for
+   *  the stop button isn't part of it. Null if you hit nothing. */
+  private soFar(): Recording | null {
+    if (this.finished || this.mode === "listen") return null;
+    const from = Math.max(this.from, this.takeFrom);
+    const mine = this.notes.filter((n) => this.isActive(n) && n.start >= from - 0.001);
+    const last = mine.findLast((n) => n.state === "hit");
+    if (!last) return null;
+    const next = mine.find((n) => n.start > last.start + CHORD_SPREAD);
+    // Every note was played, just not to the very end: that's a full pass.
+    if (!next && this.whole) return this.recording();
+    const to = Math.min(next?.start ?? this.to, Math.max(this.time, last.start + 0.05));
+    return this.record(this.take.slice(0, this.takeHits), { from, to });
+  }
+
+  private record(played: PlayedNote[], section: Recording["section"]): Recording {
     return {
       mode: this.mode,
       speed: this.speed,
       tracks: [...this.played].sort((a, b) => a - b),
-      played: this.take.map((n) => ({ ...n, end: Number.isNaN(n.end) ? this.time : n.end })),
+      played: played.map((n) => ({ ...n, end: Number.isNaN(n.end) ? this.time : n.end })),
       waits: [...this.waits].map(([chord, seconds]) => ({ start: this.chords[chord].start, seconds })),
-      ...(this.hasSection ? { section: { from: this.from, to: this.to } } : {}),
+      ...(section ? { section } : {}),
     };
   }
 
