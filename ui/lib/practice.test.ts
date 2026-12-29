@@ -256,3 +256,49 @@ describe("fingering", () => {
     expect(p.notes.map((n) => n.finger)).toEqual([1, undefined]);
   });
 });
+
+describe("setting the part on notes", () => {
+  // A note a second, the third a chord with a long low note; the left hand plays once in between.
+  const part = () => new Practice(song([[60, 0, 1], [62, 1, 0.5], [40, 2, 3], [64, 2, 1], [48, 2.5, 1, 1], [65, 3, 1], [67, 4, 1]]), 0);
+  const inPart = (p: Practice) => p.notes.filter((n) => p.isActive(n)).map((n) => n.key);
+
+  it("ends with the note you point at, and lets it ring", () => {
+    const p = part();
+    p.setPlayed([0]);
+    p.endOn(1.1);
+    expect(p.to).toBe(1.5);
+    expect(inPart(p)).toEqual([60, 62]);
+    // Up to the next note, even if this one is held longer.
+    p.endOn(2.2);
+    expect(p.to).toBe(3);
+    expect(inPart(p)).toEqual([60, 62, 40, 64]);
+    p.endOn(99);
+    expect(p.hasSection).toBe(false);
+  });
+
+  it("moves the end note by note, from the start when there's none yet", () => {
+    const p = part();
+    p.setPlayed([0]);
+    p.startOn(1);
+    p.moveEnd(1);
+    expect(inPart(p)).toEqual([62, 40, 64]);
+    p.moveEnd(1);
+    expect(inPart(p)).toEqual([62, 40, 64, 65]);
+    p.moveEnd(-9);
+    expect(inPart(p)).toEqual([62]);
+    p.moveEnd(99);
+    expect(p.to).toBe(p.duration);
+    p.moveEnd(-1);
+    expect(inPart(p)).toEqual([62, 40, 64, 65]);
+  });
+
+  it("frees the other end when one passes it", () => {
+    const p = part();
+    p.setPlayed([0]);
+    p.endOn(1);
+    p.startOn(3);
+    expect(inPart(p)).toEqual([65, 67]);
+    p.endOn(1);
+    expect(inPart(p)).toEqual([60, 62]);
+  });
+});

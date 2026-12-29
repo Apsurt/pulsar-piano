@@ -17,6 +17,14 @@ export const live = {
   /** The song being practiced; the stage draws it instead of free-play beams. */
   practice: null as Practice | null,
   songView: "falling" as SongView,
+  /** You scrolled away from where the song is: where to (song seconds; on sheet music, pixels down the page)
+   *  and when. Null while the view follows the song. */
+  look: null as { to: number; at: number } | null,
+  /** The end of the practiced part (song seconds) while you're setting it, and when it last moved: the view
+   *  shows it for a moment. */
+  edge: null as { time: number; at: number } | null,
+  /** The song time at a place in the falling notes or the tape (a note's start, if there's one there). */
+  pick: null as ((clientX: number, clientY: number) => number | null) | null,
   /** Called for every note on/off (velocity 0) after the state above is updated; the editor uses it for step entry. */
   noteListener: null as ((key: number, velocity: number) => void) | null,
 };

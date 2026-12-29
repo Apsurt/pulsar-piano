@@ -50,6 +50,11 @@ const SOUND_AHEAD = 0.35;
 /** Keys take their track's sound from this many coming chords. */
 const ROUTE_CHORDS = 4;
 
+/** The index of the time nearest `time`, or -1 if there are none. */
+function nearest(times: number[], time: number): number {
+  return times.reduce((best, t, i) => (best < 0 || Math.abs(t - time) < Math.abs(times[best] - time) ? i : best), -1);
+}
+
 export class Practice {
   readonly notes: PracticeNote[];
   readonly chords: Chord[];
@@ -156,6 +161,55 @@ export class Practice {
   /** Moves just the end point; playing carries on (a pass already past it finishes). */
   setEnd(to: number) {
     this.to = Math.min(this.duration, Math.max(to, this.from + 0.05));
+  }
+
+  /** Where the whole song's timeline begins, whatever part is practiced: the lead-in before its first note. */
+  get origin(): number {
+    return this.firstNote - this.leadIn * this.speed;
+  }
+
+  /** When the notes on screen start, a chord counting once: what the part's start and end snap to. */
+  get noteStarts(): number[] {
+    return this.chords.filter((c) => c.notes.some((n) => this.shown.has(n.track))).map((c) => c.start);
+  }
+
+  /** The last note of the part, as an index into `noteStarts`. */
+  get endNote(): number {
+    return Math.max(0, this.noteStarts.findLastIndex((s) => s < this.to - 0.0005));
+  }
+
+  /** Starts the part on the note nearest `time`; past its end, the part goes to the end of the song. */
+  startOn(time: number) {
+    const i = nearest(this.noteStarts, time);
+    if (i < 0) return;
+    const from = i ? this.noteStarts[i] : this.firstNote;
+    this.setSection(from, from >= this.to - 0.05 ? this.duration : this.to);
+  }
+
+  /** Ends the part with the note nearest `time`; before its start, the part goes from the start of the song. */
+  endOn(time: number) {
+    this.endWith(nearest(this.noteStarts, time));
+  }
+
+  /** Moves the end by a number of notes. With no end set yet, later counts from the part's first note, and
+   *  earlier from the song's last. */
+  moveEnd(notes: number) {
+    const first = this.noteStarts.findIndex((s) => s >= this.from - 0.001);
+    const base = this.to < this.duration - 0.001 || notes < 0 ? this.endNote : first;
+    this.endWith(Math.max(first, base + notes));
+  }
+
+  /** The note rings out, and the next one is no longer in. */
+  private endWith(i: number) {
+    const starts = this.noteStarts;
+    const start = starts[Math.min(i, starts.length - 1)];
+    if (start === undefined) return;
+    const next = starts[i + 1];
+    const chord = this.chords.find((c) => c.start === start)!;
+    const ends = chord.notes.filter((n) => this.shown.has(n.track)).map((n) => n.end);
+    const to = next === undefined ? this.duration : Math.min(next, Math.max(start + 0.05, ...ends));
+    if (start < this.from - 0.001) this.setSection(this.firstNote, to);
+    else this.setEnd(to);
   }
 
   private inSection(note: PracticeNote): boolean {

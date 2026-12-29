@@ -193,7 +193,7 @@
           <span class="dim">
             {mode === "wait" ? "Wait for me" : "Keep tempo"} · {Math.round(take.recording.speed * 100)}% speed
             {#if take.recording.section}
-              · bars {barAt(take.recording.section.from)}–{barAt(take.recording.section.to - 0.001)}
+              · bars {barAt(take.recording.section.from)}–{barAt(result.notes.at(-1)?.start ?? take.recording.section.to)}
             {/if}
             {#if takes.best && !isBest} · best {takes.best.score.overall}%{/if}
           </span>

@@ -44,6 +44,8 @@ type PracticePrefs = {
   tracks: Record<string, number[]>;
   /** The tracks to hear in listen mode, per song id, the same way. */
   heard: Record<string, number[]>;
+  /** The part being practiced, per song id (song seconds); an end left out is the song's own. */
+  sections: Record<string, { from?: number; to?: number }>;
   /** Pulsar plays the tracks you don't. */
   accompany: boolean;
   /** Keyboard keys you aren't meant to press make no sound. */
@@ -53,7 +55,7 @@ type PracticePrefs = {
 };
 
 function loadPracticePrefs(): PracticePrefs {
-  const defaults: PracticePrefs = { loop: false, leadIn: 2, tracks: {}, heard: {}, accompany: false, muteWrong: false, lyrics: true };
+  const defaults: PracticePrefs = { loop: false, leadIn: 2, tracks: {}, heard: {}, sections: {}, accompany: false, muteWrong: false, lyrics: true };
   try {
     return { ...defaults, ...JSON.parse(localStorage.getItem(PRACTICE_PREFS) ?? "{}") };
   } catch {

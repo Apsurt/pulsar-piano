@@ -3,6 +3,7 @@
   // itself, and noteheads show what's due, hit and missed. Click anywhere to go there; scroll to look around.
   import { onMount, untrack } from "svelte";
   import { fade } from "svelte/transition";
+  import { live } from "./live";
   import type { Chord, Practice } from "./practice";
   import { bands, momentAt, moments, place, scrollFor, type Engraving, type Moment } from "./sheetMusic";
   import { songs, trackCss, type Song } from "./songs";
@@ -21,9 +22,6 @@
     tracks: number[];
     lyrics: boolean;
   } = $props();
-
-  /** After you scroll while the song plays, it follows again once you've left it alone this long (ms). */
-  const LOOK_AROUND = 4000;
 
   let engraving = $state.raw<Engraving | null>(null);
   let error = $state<string | null>(null);
@@ -82,36 +80,43 @@
     }
   });
 
-  /** Where the page is scrolled to, in pixels, and where you scrolled it yourself. */
+  /** Where the page is scrolled to, in pixels (live.look: where you scrolled it yourself). */
   let scroll = 0;
   let settled = false;
-  let browsing: { to: number; at: number } | null = null;
   let system = -1;
 
   function look(e: WheelEvent) {
     if (!engraving) return;
     const step = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 32 : 1;
     const most = Math.max(0, engraving.height * scale - height);
-    browsing = {
-      to: Math.min(most, Math.max(0, (browsing?.to ?? scroll) + e.deltaY * step)),
+    live.look = {
+      to: Math.min(most, Math.max(0, (live.look?.to ?? scroll) + e.deltaY * step)),
       at: performance.now(),
     };
   }
 
+  /** The song time at a place on the screen: the start of the nearest note there. */
+  export function pick(clientX: number, clientY: number): number | null {
+    if (!engraving || !page) return null;
+    const box = page.getBoundingClientRect();
+    const y = (clientY - box.top) / scale;
+    const row = rows.findIndex((r) => y < r.bottom);
+    const moment = momentAt(path, row, (clientX - box.left) / scale);
+    if (!moment) return null;
+    // Written and played times can be a hair apart: start right on the note.
+    const near = practice.noteStarts.reduce(
+      (best, s) => (Math.abs(s - moment.time) < Math.abs(best - moment.time) ? s : best),
+      Infinity,
+    );
+    return Math.abs(near - moment.time) < 0.15 ? near : moment.time;
+  }
+
   /** Goes to the note you clicked. */
   function go(e: PointerEvent) {
-    if (!engraving || !page || e.button) return;
-    const box = page.getBoundingClientRect();
-    const y = (e.clientY - box.top) / scale;
-    const row = rows.findIndex((r) => y < r.bottom);
-    const moment = momentAt(path, row, (e.clientX - box.left) / scale);
-    if (!moment) return;
-    // Written and played times can be a hair apart: start right on the note.
-    const near = practice.chords
-      .filter((c) => c.notes.some((n) => practice.shown.has(n.track)))
-      .reduce((best, c) => (Math.abs(c.start - moment.time) < Math.abs(best - moment.time) ? c.start : best), Infinity);
-    practice.seek(Math.abs(near - moment.time) < 0.15 ? near : moment.time);
-    browsing = null;
+    const time = e.button ? null : pick(e.clientX, e.clientY);
+    if (time === null) return;
+    practice.seek(time);
+    live.look = null;
   }
 
   /** What a note looks like now. */
@@ -127,13 +132,14 @@
     return n.state === "hit" || (practice.mode === "listen" && n.end <= practice.time) ? "hit" : "";
   }
 
-  function frame(now: number, dt: number) {
+  function frame(dt: number) {
     if (!engraving || !light || !page || !path.length || !height) return;
     const at = place(path, practice.time);
-    const target = scrollFor(engraving, at, height / scale) * scale;
-    if (browsing && practice.playing && now - browsing.at > LOOK_AROUND) browsing = null;
-    const wanted = browsing ? browsing.to : target;
-    scroll = settled ? scroll + (wanted - scroll) * (1 - Math.exp(-dt * (browsing ? 18 : 6))) : wanted;
+    // While you set where the part ends, that's what to look at.
+    const goal = live.edge ? place(path, live.edge.time - 0.001) : at;
+    const target = scrollFor(engraving, goal, height / scale) * scale;
+    const wanted = live.look ? live.look.to : target;
+    scroll = settled ? scroll + (wanted - scroll) * (1 - Math.exp(-dt * (live.look ? 18 : 6))) : wanted;
     settled = true;
     page.style.transform = `translate3d(0, ${-scroll}px, 0)`;
 
@@ -145,8 +151,10 @@
       if (system >= 0) light.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: "ease-out" });
       system = at.system;
     }
-    mark(from, practice.from > practice.firstNote + 0.001 ? practice.from : null);
-    mark(to, practice.to < practice.duration - 0.001 ? practice.to : null);
+    // Not while you play: they distract.
+    const marked = !practice.playing || !!live.look;
+    mark(from, marked && practice.from > practice.firstNote + 0.001 ? practice.from : null);
+    mark(to, marked && practice.to < practice.duration - 0.001 ? practice.to - 0.001 : null);
 
     // Only what's on screen is drawn: a long song is a very long page.
     systems.forEach((s, i) => {
@@ -181,7 +189,7 @@
   onMount(() => {
     let last = performance.now();
     let raf = requestAnimationFrame(function tick(now) {
-      frame(now, Math.min(0.1, (now - last) / 1000));
+      frame(Math.min(0.1, (now - last) / 1000));
       last = now;
       raf = requestAnimationFrame(tick);
     });

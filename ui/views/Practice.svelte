@@ -14,7 +14,7 @@
   import SoundPicker from "../lib/SoundPicker.svelte";
   import { TrackSounds } from "../lib/trackSounds";
   import { nav, openEditor, practicePrefs, savePracticePrefs, showError } from "../lib/app.svelte";
-  import { onAction, onFader, onStrip } from "../lib/controls";
+  import { onAction, onFader, onStrip, StripSteps } from "../lib/controls";
   import { engine } from "../lib/engine";
   import { live, type SongView } from "../lib/live";
   import { Practice, type Mode } from "../lib/practice";
@@ -34,6 +34,10 @@
   // svelte-ignore state_referenced_locally
   practice.setHeard(practicePrefs.heard[songId] ?? []);
   practice.accompany = practicePrefs.accompany;
+  // svelte-ignore state_referenced_locally
+  const partOf = songId;
+  const savedPart = practicePrefs.sections[partOf];
+  if (savedPart) practice.setSection(savedPart.from ?? practice.firstNote, savedPart.to ?? practice.duration);
   // Each track can have its own sound: notes Pulsar plays (listen mode, accompaniment) go to their track's,
   // and your keyboard to the sound of the track each key belongs to.
   const trackSounds = new TrackSounds();
@@ -50,6 +54,9 @@
     engine.setKeyFilter(null).catch(() => {});
     // The next screen may already have its own practice running.
     if (live.practice === practice) live.practice = null;
+    live.look = live.edge = null;
+    clearTimeout(partTimer);
+    savePart();
   });
 
   // Mirrors of the practice state, refreshed every frame for the controls.
@@ -133,11 +140,29 @@
     stopping = false;
   }
 
-  // ---- Part of the song: the left touch strip moves the start, the right one sets the end -----------------
+  // ---- Part of the song: the touch strips (left: start, right: end), the markers above the keyboard, or a
+  // right-click on a note set where it starts and ends, always on a note -----------------------------------
 
   let sectionFrom = $state(practice.from);
   let sectionTo = $state(practice.to);
-  let hasSection = $state(false);
+  let hasSection = $state(practice.hasSection);
+  /** The bar of the part's last note (it may ring into the next). */
+  const endBar = $derived.by(() => {
+    void [sectionFrom, sectionTo, played, heard, mode];
+    return barAt(practice.noteStarts[practice.endNote] ?? 0);
+  });
+  let partTimer: ReturnType<typeof setTimeout>;
+
+  /** Remembers the part of this song you practice, for the next time it's opened. */
+  function savePart() {
+    const from = practice.from > practice.firstNote + 0.001 ? practice.from : undefined;
+    const to = practice.to < practice.duration - 0.001 ? practice.to : undefined;
+    const saved = practicePrefs.sections[partOf];
+    if (saved?.from === from && saved?.to === to) return;
+    if (from === undefined && to === undefined) delete practicePrefs.sections[partOf];
+    else practicePrefs.sections[partOf] = { from, to };
+    savePracticePrefs();
+  }
   /** Left strip: -1 to 1, springing back to 0. Held away from the middle, it moves the start. */
   let jog = 0;
   let jogging = false;
@@ -145,13 +170,12 @@
 
   /** Bar number (from 1) at song time `t`. */
   const barAt = (t: number) => Math.max(1, practice.bars.filter((b) => b <= t + 1e-3).length);
-  /** Where notes start on the tracks on screen (yours, or the ones you hear): the points start and end snap to. */
-  const noteStarts = () =>
-    practice.chords.filter((c) => c.notes.some((n) => practice.shown.has(n.track))).map((c) => c.start);
-  const nearestNote = (t: number, after = -Infinity) =>
-    noteStarts()
-      .filter((s) => s > after)
-      .reduce<number | null>((best, s) => (best === null || Math.abs(s - t) < Math.abs(best - t) ? s : best), null);
+  /** The notes on screen starting at song time `t`, and their bar: "E5 · bar 12". */
+  function noteAt(t: number): string {
+    const chord = practice.chords.find((c) => Math.abs(c.start - t) < 0.0005);
+    const names = (chord?.notes ?? []).filter((n) => practice.shown.has(n.track)).map((n) => noteName(n.key));
+    return [names.slice(0, 3).join(" ") + (names.length > 3 ? "…" : ""), `bar ${barAt(t)}`].filter(Boolean).join(" · ");
+  }
 
   /** Called every frame: while the left strip is held, the start point travels (faster the further it's
    *  pushed); let go and it settles on the nearest note. */
@@ -167,17 +191,119 @@
       lastJogAt = now;
     } else if (jogging && now - lastJogAt > 300) {
       jogging = false;
-      practice.setSection(nearestNote(practice.from) ?? practice.firstNote, practice.to);
-      show(`Start: bar ${barAt(practice.from)}`);
+      practice.startOn(practice.from);
+      show(`Start: ${noteAt(practice.from)}`);
     }
   }
 
-  /** Right strip, 0 (bottom) to 1 (top): where the pass stops, just before a note; the top is the end of the song. */
-  function setEnd(value: number) {
-    const raw = practice.from + value * (practice.duration - practice.from);
-    const to = value >= 0.98 ? practice.duration : (nearestNote(raw, practice.from + 0.01) ?? practice.duration);
-    practice.setEnd(to);
-    show(practice.to >= practice.duration - 0.001 ? "To the end" : `Up to bar ${barAt(practice.to - 0.001)}`);
+  function setStart(t: number) {
+    live.edge = live.look = null;
+    practice.startOn(t);
+    show(`Start: ${noteAt(practice.from)}`);
+  }
+
+  /** After the end moved: shows it for a moment, then the view is back at the start, ready to play. A song
+   *  that's playing carries on undisturbed. */
+  function endMoved() {
+    show(practice.to >= practice.duration - 0.001 ? "To the end" : `End: ${noteAt(practice.noteStarts[practice.endNote])}`);
+    if (practice.playing) return;
+    practice.restart();
+    live.look = null;
+    live.edge = { time: practice.to, at: performance.now() };
+  }
+
+  function setEnd(t: number) {
+    practice.endOn(t);
+    endMoved();
+  }
+
+  const endStrip = new StripSteps();
+  /** The right strip: note by note, faster the quicker you swipe. */
+  function swipeEnd(value: number) {
+    const notes = endStrip.move(value, performance.now());
+    if (!notes) return;
+    practice.moveEnd(notes);
+    endMoved();
+  }
+
+  /** How long the end stays in view once you've let it be (ms). */
+  const EDGE = 1000;
+  /** The marker being dragged. */
+  let dragging = $state<"start" | "end" | null>(null);
+  const markerAt = (t: number) => (t - practice.origin) / (practice.duration - practice.origin || 1);
+
+  function dragMarker(e: PointerEvent) {
+    const box = seekBar.getBoundingClientRect();
+    const t = practice.origin + ((e.clientX - box.left) / box.width) * (practice.duration - practice.origin);
+    if (dragging === "start") setStart(t);
+    else if (dragging === "end") setEnd(t);
+  }
+
+  /** Arrow keys on a marker: one note at a time. */
+  function nudgeMarker(e: KeyboardEvent, which: "start" | "end") {
+    const by = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    if (!by) return;
+    e.preventDefault();
+    if (which === "end") {
+      practice.moveEnd(by);
+      endMoved();
+    } else {
+      const starts = practice.noteStarts;
+      const i = starts.findIndex((s) => s >= practice.from - 0.001);
+      const next = starts[Math.max(0, i + by)];
+      if (next !== undefined) setStart(next);
+    }
+  }
+
+  /** The right-click menu: where it is, and the note it's about. */
+  let menu = $state<{ x: number; y: number; time: number } | null>(null);
+  let sheetMusic = $state<ReturnType<typeof SheetMusic> | null>(null);
+
+  function contextmenu(e: MouseEvent) {
+    const over = e.target as HTMLElement;
+    if (reviewing || !(over.tagName === "CANVAS" || over.closest(".sheet-music, .lyrics-layer"))) return;
+    const t = view === "sheet" ? sheetMusic?.pick(e.clientX, e.clientY) : live.pick?.(e.clientX, e.clientY);
+    const starts = practice.noteStarts;
+    if (t === null || t === undefined || !starts.length) return;
+    e.preventDefault();
+    const time = starts.reduce((best, s) => (Math.abs(s - t) < Math.abs(best - t) ? s : best));
+    menu = { x: Math.min(e.clientX, innerWidth - 180), y: Math.min(e.clientY, innerHeight - 170), time };
+  }
+
+  function choose(set: (t: number) => void) {
+    const time = menu!.time;
+    menu = null;
+    set(time);
+  }
+
+  // ---- Looking around: the wheel scrolls the notes away from where the song is ----------------------------
+
+  /** Seconds of song per pixel of wheel, for the views the stage draws (sheet music scrolls itself). */
+  const WHEEL = 0.01;
+  /** Scrolled away while the song moves on, the view follows it again after this long (ms). */
+  const LOOK_AROUND = 4000;
+  let looking = $state(false);
+
+  function wheel(e: WheelEvent) {
+    const over = e.target as HTMLElement;
+    if (reviewing || view === "sheet" || !(over.tagName === "CANVAS" || over.closest(".lyrics-layer, .corner"))) return;
+    const delta = (e.deltaY || e.deltaX) * (e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 32 : 1);
+    // Falling notes come from above, so up looks ahead; the tape runs on to the right, so down does.
+    const to = (live.look?.to ?? practice.time) + delta * WHEEL * (view === "falling" ? -1 : 1);
+    live.look = { to: Math.min(practice.duration, Math.max(practice.startTime, to)), at: performance.now() };
+  }
+
+  /** Called every frame: back to following when the song starts, jumps, or has moved on for a while. */
+  let was = { time: practice.time, playing: false };
+  function updateLook(now: number) {
+    const { time, playing } = practice;
+    if (live.edge && (playing || (dragging !== "end" && now - live.edge.at > EDGE))) live.edge = null;
+    const started = playing && !was.playing;
+    const jumped = !playing && !was.playing && time !== was.time;
+    const left = playing && !practice.waiting && live.look && now - live.look.at > LOOK_AROUND;
+    if (started || jumped || left) live.look = null;
+    was = { time, playing };
+    looking = live.look !== null;
   }
 
   function wholeSong() {
@@ -246,12 +372,18 @@
     engine.setStripsAsControls(true).catch(() => {});
     const stopStrips = onStrip((strip, value) => {
       if (strip === "left") jog = value;
-      else if (!reviewing) setEnd(value);
+      else if (!reviewing) swipeEnd(value);
     });
     let lastFrame = performance.now();
     let raf = requestAnimationFrame(function tick(now) {
       updateJog(Math.min(0.1, (now - lastFrame) / 1000), now);
+      updateLook(now);
       lastFrame = now;
+      if (practice.from !== sectionFrom || practice.to !== sectionTo) {
+        clearTimeout(partTimer);
+        partTimer = setTimeout(savePart, 400);
+        total = practice.total;
+      }
       sectionFrom = practice.from;
       sectionTo = practice.to;
       hasSection = practice.hasSection;
@@ -374,6 +506,7 @@
     if (v !== "sheet") otherView = v;
     view = v;
     live.songView = v;
+    live.look = null;
   }
 
   // Seeking: drag along the keyboard's top edge, where the progress light runs.
@@ -381,7 +514,8 @@
   function seekTo(e: PointerEvent) {
     const box = seekBar.getBoundingClientRect();
     const f = Math.min(1, Math.max(0, (e.clientX - box.left) / box.width));
-    practice.seek(practice.startTime + f * (practice.duration - practice.startTime));
+    practice.seek(practice.origin + f * (practice.duration - practice.origin));
+    live.look = null;
   }
 
   function keydown(e: KeyboardEvent) {
@@ -390,13 +524,20 @@
     else if (e.key === "Home") practice.restart();
   }
 
+  // Capture phase, so Escape closes the menu instead of leaving the song.
+  function keydownFirst(e: KeyboardEvent) {
+    if (!menu || e.key !== "Escape") return;
+    e.stopPropagation();
+    menu = null;
+  }
+
   const accuracy = $derived(total ? Math.round((hits / total) * 100) : 0);
   const progress = $derived(
-    Math.round(((time - practice.startTime) / (practice.duration - practice.startTime || 1)) * 100),
+    Math.round(((time - practice.origin) / (practice.duration - practice.origin || 1)) * 100),
   );
 </script>
 
-<svelte:window onkeydown={keydown} />
+<svelte:window onkeydown={keydown} onkeydowncapture={keydownFirst} onwheel={wheel} oncontextmenu={contextmenu} />
 
 <div class="top">
   <TopBar back={nav.backLabel} onback={() => nav.back()} title={song.title} subtitle={song.artist || undefined}>
@@ -515,12 +656,13 @@
               <span class="label">Part of the song</span>
               <span class="plan">
                 {#if hasSection}
-                  Bars <b>{barAt(sectionFrom)}–{barAt(sectionTo - 0.001)}</b>
+                  Bars <b>{barAt(sectionFrom)}–{endBar}</b>
                   <button class="edit inline" onclick={wholeSong}>Whole song</button>
                 {:else}
                   The whole song
                 {/if}
-                <br /><span class="dim">Left strip moves the start, right strip sets the end</span>
+                <br /><span class="dim">Left strip moves the start, right strip the end, note by note. Or drag the markers above the keys, or
+                  right-click a note.</span>
               </span>
             </div>
             {#if mode !== "listen"}
@@ -601,7 +743,7 @@
 </div>
 
 {#if view === "sheet" && !reviewing}
-  <SheetMusic {practice} {song} {songId} tracks={selection} lyrics={showLyrics && lines.length > 0} />
+  <SheetMusic bind:this={sheetMusic} {practice} {song} {songId} tracks={selection} lyrics={showLyrics && lines.length > 0} />
 {/if}
 
 <!-- Sheet music has the words under its notes. -->
@@ -620,6 +762,12 @@
       <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path class="fill" d="M8 5l11 7-11 7z" /></svg>
     {/if}
   </button>
+  {#if looking}
+    <button class="chip return" title="Back to where the song is" onclick={() => (live.look = null)}>
+      <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M9 6L4 11l5 5M4 11h10a5 5 0 0 1 0 10h-3" /></svg>
+      Return
+    </button>
+  {/if}
   {#if finished}
     <span class="chip done">
       Done{mode === "listen" ? "" : ` · ${lastTakePass === passes && lastScore !== null ? lastScore : accuracy}%`}
@@ -665,8 +813,8 @@
     {/if}
   {/if}
   {#if hasSection}
-    <span class="chip section" title="Left strip moves the start, right strip the end">
-      Bars {barAt(sectionFrom)}–{barAt(sectionTo - 0.001)}
+    <span class="chip section" title="Left strip moves the start, right strip the end; or right-click a note">
+      Bars {barAt(sectionFrom)}–{endBar}
       <button class="clear" aria-label="Practice the whole song" onclick={wholeSong}>×</button>
     </span>
   {/if}
@@ -693,6 +841,24 @@
   </div>
 {/if}
 
+{#if menu}
+  <div
+    class="menu-back"
+    role="presentation"
+    onpointerdown={() => (menu = null)}
+    onwheel={() => (menu = null)}
+    oncontextmenu={(e) => e.preventDefault()}
+  ></div>
+  <div class="menu" role="menu" aria-label="Part of the song" style:left="{menu.x}px" style:top="{menu.y}px">
+    <span class="about dim">{noteAt(menu.time)}</span>
+    <button role="menuitem" onclick={() => choose(setStart)}><i class="dot start"></i>Start here</button>
+    <button role="menuitem" onclick={() => choose(setEnd)}><i class="dot end"></i>End here</button>
+    {#if hasSection}
+      <button role="menuitem" onclick={() => choose(wholeSong)}><i class="dot"></i>Whole song</button>
+    {/if}
+  </div>
+{/if}
+
 <div
   class="seek"
   bind:this={seekBar}
@@ -714,6 +880,35 @@
     if (e.key === "ArrowLeft") practice.seek(practice.time - 2);
   }}
 ></div>
+
+<!-- Where the practiced part starts and ends: drag them, or focus one and use the arrow keys. -->
+{#each [["start", sectionFrom], ["end", sectionTo]] as const as [which, at] (which)}
+  <div
+    class="marker {which}"
+    class:set={which === "start" ? at > practice.firstNote + 0.001 : at < practice.duration - 0.001}
+    class:dragging={dragging === which}
+    class:hidden={playing && dragging !== which}
+    style:left="clamp(8px, {markerAt(at) * 100}%, 100% - 8px)"
+    role="slider"
+    tabindex="0"
+    title={which === "start" ? "Drag to set the start" : "Drag to set the end"}
+    aria-label={which === "start" ? "Start of the part" : "End of the part"}
+    aria-valuemin={0}
+    aria-valuemax={100}
+    aria-valuenow={Math.round(markerAt(at) * 100)}
+    onpointerdown={(e) => {
+      if (e.button) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragging = which;
+    }}
+    onpointermove={(e) => {
+      if (dragging === which) dragMarker(e);
+    }}
+    onpointerup={() => (dragging = null)}
+    onpointercancel={() => (dragging = null)}
+    onkeydown={(e) => nudgeMarker(e, which)}
+  ></div>
+{/each}
 
 <style>
   svg {
@@ -755,6 +950,14 @@
     background: rgba(22, 22, 29, 0.6);
     font-size: 13px;
     font-weight: 500;
+  }
+  .chip.return {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    border-color: rgba(127, 212, 255, 0.45);
+    background: rgba(127, 212, 255, 0.16);
+    color: var(--tint);
   }
   .options.active {
     border-color: rgba(127, 212, 255, 0.4);
@@ -1005,6 +1208,87 @@
     height: 14px;
     cursor: pointer;
     touch-action: none;
+  }
+  /* A small tab standing on the progress light, leaning into the part it bounds. */
+  .marker {
+    position: absolute;
+    bottom: 0;
+    width: 10px;
+    height: 13px;
+    margin-left: -5px;
+    border-radius: 2px 7px 2px 2px;
+    background: rgba(197, 236, 255, 0.35);
+    cursor: ew-resize;
+    touch-action: none;
+    transition:
+      background 120ms,
+      opacity 200ms,
+      visibility 200ms;
+  }
+  .marker.hidden {
+    opacity: 0;
+    visibility: hidden;
+  }
+  .marker::before {
+    content: "";
+    position: absolute;
+    inset: -8px -7px -4px;
+  }
+  .marker.end {
+    border-radius: 7px 2px 2px 2px;
+    background: rgba(255, 181, 71, 0.35);
+  }
+  .marker.start:is(:hover, .set, .dragging) {
+    background: var(--tint);
+  }
+  .marker.end:is(:hover, .set, .dragging) {
+    background: rgb(255, 181, 71);
+  }
+  .menu-back {
+    position: fixed;
+    inset: 0;
+    z-index: 5;
+  }
+  .menu {
+    position: fixed;
+    z-index: 6;
+    display: grid;
+    min-width: 160px;
+    padding: 6px;
+    border-radius: 14px;
+    border: 1px solid var(--line-strong);
+    background: rgba(22, 22, 29, 0.96);
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+    font-size: 13px;
+  }
+  .menu .about {
+    padding: 5px 10px 6px;
+    font-size: 12px;
+  }
+  .menu button {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 7px 10px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    text-align: left;
+  }
+  .menu button:is(:hover, :focus-visible) {
+    background: rgba(255, 255, 255, 0.08);
+  }
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--mist);
+  }
+  .dot.start {
+    background: var(--tint);
+  }
+  .dot.end {
+    background: rgb(255, 181, 71);
   }
   .seek:focus-visible {
     outline-offset: -2px;

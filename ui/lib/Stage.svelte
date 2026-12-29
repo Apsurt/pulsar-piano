@@ -85,8 +85,9 @@
     const practice = live.practice;
     if (practice) {
       practice.update(dt);
-      if (live.songView === "falling") drawFalling(practice);
-      else if (live.songView === "tape") drawTape(practice);
+      const view = viewTime(practice, dt);
+      if (live.songView === "falling") drawFalling(practice, view);
+      else if (live.songView === "tape") drawTape(practice, view);
     }
 
     ctx.globalCompositeOperation = "lighter";
@@ -101,10 +102,49 @@
     }
   }
 
+  /** How far (song seconds) the view is from where the song is. */
+  let away = 0;
+
+  /** The song time to draw the notes around: where the song is, where you scrolled to, or the end you're
+   *  setting (in the middle of the view), gliding between. */
+  function viewTime(p: Practice, dt: number): number {
+    const room = live.songView === "falling" ? (kbY / FALL) * 0.45 : (w * 0.35) / TAPE;
+    let target = 0;
+    if (live.edge) target = live.edge.time - room - p.time;
+    else if (live.look && live.songView !== "sheet") target = live.look.to - p.time;
+    away += (target - away) * (1 - Math.exp(-dt * 18));
+    if (Math.abs(target - away) < 0.002) away = target;
+    return p.time + away;
+  }
+
+  /** Notes outside the practiced part show faintly while you look for where it should start or end. */
+  const faint = (p: Practice, n: PracticeNote) => !!(live.look || live.edge) && p.shown.has(n.track) && !p.isActive(n);
+
+  /** Where the practiced part starts and ends isn't marked while you play: it distracts. */
+  const marked = (p: Practice) => !p.playing || !!live.look;
+
+  /** For the mouse: the start of the note at a place on the stage, or else the song time there. */
+  function pick(clientX: number, clientY: number): number | null {
+    const p = live.practice;
+    const box = canvas.getBoundingClientRect();
+    const x = clientX - box.left;
+    const y = clientY - box.top;
+    if (!p || y >= kbY || live.songView === "sheet") return null;
+    const view = p.time + away;
+    const falling = live.songView === "falling";
+    const time = falling ? view + (kbY - y) / FALL : view + (x - w * PLAYHEAD) / TAPE;
+    const over = p.notes.find((n) => {
+      if (!p.shown.has(n.track) || time < n.start || time > n.end) return false;
+      const r = keys[n.key];
+      return falling ? !!r && x >= r.x && x <= r.x + r.w : Math.abs(y - tapeY(n.key)) <= 10;
+    });
+    return over ? over.start : time;
+  }
+
   /** Song progress as light along the keyboard's top edge. */
   function drawProgress(p: Practice) {
-    const span = p.duration - p.startTime || 1;
-    const x = Math.max(0, Math.min(1, (p.time - p.startTime) / span)) * w;
+    const span = p.duration - p.origin || 1;
+    const x = Math.max(0, Math.min(1, (p.time - p.origin) / span)) * w;
     ctx.fillStyle = "rgba(255,255,255,0.07)";
     ctx.fillRect(x, kbY - 3, w - x, 3);
     ctx.shadowColor = rgba(PULSE, 0.9);
@@ -156,30 +196,33 @@
     ctx.fillText(text, w - 12, y - 4);
   }
 
-  function drawFalling(p: Practice) {
+  function drawFalling(p: Practice, time: number) {
     const ahead = kbY / FALL;
     ctx.fillStyle = "rgba(255,255,255,0.05)";
     for (const bar of p.bars) {
-      const y = kbY - (bar - p.time) * FALL;
+      const y = kbY - (bar - time) * FALL;
       if (y >= 0 && y <= kbY) ctx.fillRect(0, Math.round(y), w, 1);
     }
     // Practicing part of the song: where it starts (the left strip moves this) and where it stops.
-    if (p.from > p.firstNote + 0.001) sectionLine(p.from - p.time, rgba(TINT, 0.75), "Start");
-    if (p.to < p.duration - 0.001) sectionLine(p.to - p.time, "rgba(255,181,71,0.55)", "End");
+    if (marked(p) && p.from > p.firstNote + 0.001) sectionLine(p.from - time, rgba(TINT, 0.75), "Start");
+    if (marked(p) && p.to < p.duration - 0.001) sectionLine(p.to - time, `rgba(255,181,71,${live.edge ? 0.95 : 0.55})`, "End");
+    // Scrolled back: where the song is.
+    if (p.time - time > 0.05) sectionLine(p.time - time, rgba(PULSE, 0.9), "Now");
     ctx.font = "600 10px 'Inter Variable', sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     // Tracks you switched off aren't drawn at all.
     for (const n of p.notes) {
-      if (n.end < p.time || n.start > p.time + ahead || !p.isActive(n)) continue;
+      if (n.end < time || n.start > time + ahead || !(p.isActive(n) || faint(p, n))) continue;
       const r = keys[n.key];
       if (!r) continue;
-      const bottom = Math.min(kbY, kbY - (n.start - p.time) * FALL);
-      const top = kbY - (n.end - p.time) * FALL;
+      const bottom = Math.min(kbY, kbY - (n.start - time) * FALL);
+      const top = kbY - (n.end - time) * FALL;
       if (bottom - top < 1) continue;
       const x = r.black ? r.x : r.x + 2;
       const nw = r.black ? r.w : r.w - 4;
       styleNote(n);
+      if (!p.isActive(n)) ctx.globalAlpha = 0.28;
       const fill = ctx.fillStyle as string;
       ctx.beginPath();
       ctx.roundRect(x, top, nw, bottom - top, Math.min(5, nw / 2));
@@ -200,7 +243,14 @@
   /** The tape's key range fits the tracks being shown, and is worked out again when they change. */
   let tapeRange = { practice: null as Practice | null, shown: null as Set<number> | null, low: 48, high: 84 };
 
-  function drawTape(p: Practice) {
+  /** The height of a key's row on the tape. */
+  function tapeY(key: number): number {
+    const top = OVERLAY_TOP + 16;
+    const bottom = kbY - OVERLAY_BOTTOM - 16;
+    return bottom - ((key - tapeRange.low) / Math.max(12, tapeRange.high - tapeRange.low)) * (bottom - top);
+  }
+
+  function drawTape(p: Practice, time: number) {
     if (tapeRange.practice !== p || tapeRange.shown !== p.shown) {
       const shown = p.notes.filter((n) => p.isActive(n));
       const keysUsed = (shown.length ? shown : p.notes).map((n) => n.key);
@@ -208,32 +258,44 @@
     }
     const top = OVERLAY_TOP + 16;
     const bottom = kbY - OVERLAY_BOTTOM - 16;
-    const span = Math.max(12, tapeRange.high - tapeRange.low);
-    const yOf = (key: number) => bottom - ((key - tapeRange.low) / span) * (bottom - top);
     const playX = w * PLAYHEAD;
 
     ctx.fillStyle = "rgba(255,255,255,0.05)";
     for (const bar of p.bars) {
-      const x = playX + (bar - p.time) * TAPE;
+      const x = playX + (bar - time) * TAPE;
       if (x >= 0 && x <= w) ctx.fillRect(Math.round(x), top - 12, 1, bottom - top + 24);
     }
     ctx.fillStyle = rgba(PULSE, 0.55);
-    ctx.fillRect(playX - 1, top - 20, 2, bottom - top + 40);
+    ctx.fillRect(playX + (p.time - time) * TAPE - 1, top - 20, 2, bottom - top + 40);
+
+    const edgeLine = (at: number, color: string, text: string) => {
+      const x = playX + (at - time) * TAPE;
+      if (x < 0 || x > w) return;
+      ctx.fillStyle = color;
+      ctx.fillRect(Math.round(x) - 5, top - 20, 2, bottom - top + 40);
+      ctx.font = "600 11px 'Inter Variable', sans-serif";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.fillText(text, x + 1, top - 20);
+    };
+    if (marked(p) && p.from > p.firstNote + 0.001) edgeLine(p.from, rgba(TINT, 0.75), "Start");
+    if (marked(p) && p.to < p.duration - 0.001) edgeLine(p.to, `rgba(255,181,71,${live.edge ? 0.95 : 0.55})`, "End");
 
     ctx.font = "600 12px 'Inter Variable', sans-serif";
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     for (const n of p.notes) {
-      const x0 = playX + (n.start - p.time) * TAPE;
-      const x1 = playX + (n.end - p.time) * TAPE;
-      if (x1 < 0 || x0 > w || !p.isActive(n)) continue;
+      const x0 = playX + (n.start - time) * TAPE;
+      const x1 = playX + (n.end - time) * TAPE;
+      if (x1 < 0 || x0 > w || !(p.isActive(n) || faint(p, n))) continue;
       const name = noteName(n.key);
       // A note with a finger leads with it: the disc, then the name.
       const fingered = n.finger && n.state === "pending";
       const indent = fingered ? 22 : 6;
       const width = Math.max(x1 - x0, ctx.measureText(name).width + indent + 6);
-      const y = yOf(n.key);
+      const y = tapeY(n.key);
       styleNote(n);
+      if (!p.isActive(n)) ctx.globalAlpha = 0.28;
       ctx.beginPath();
       ctx.roundRect(x0, y - 10, width, 20, 6);
       ctx.fill();
@@ -427,6 +489,7 @@
     ctx = canvas.getContext("2d")!;
     const observer = new ResizeObserver(resize);
     observer.observe(canvas);
+    live.pick = pick;
     resize();
     let last = performance.now();
     let raf = requestAnimationFrame(function frame(now) {
@@ -437,6 +500,7 @@
     return () => {
       cancelAnimationFrame(raf);
       observer.disconnect();
+      live.pick = null;
     };
   });
 </script>

@@ -67,6 +67,25 @@ export type Strip = "left" | "right";
 /** The right strip (mod wheel) in the MiniLab's Arturia preset. */
 export const MOD_WHEEL = 1;
 
+/** Reads a strip that reports where your finger is (0 to 1) as steps up or down, so a short strip can go
+ *  through a long song: slow moves go one at a time, quick swipes far. Lift and swipe again to go further. */
+export class StripSteps {
+  private last = 0;
+  private at = -Infinity;
+
+  /** The steps since the last position, given at `now` (ms). */
+  move(value: number, now: number): number {
+    const position = Math.round(value * 127);
+    const moved = position - this.last;
+    const resting = now - this.at > 300;
+    this.last = position;
+    this.at = now;
+    // A finger put down somewhere else hasn't moved anything; one creeping along has.
+    if (resting) return Math.abs(moved) > 3 ? 0 : Math.sign(moved);
+    return Math.sign(moved) * Math.round(Math.abs(moved) ** 1.6);
+  }
+}
+
 let stripHandler: ((strip: Strip, value: number) => void) | null = null;
 
 /** `value`: left strip -1 (down) to 1 (up), 0 at rest; right strip 0 (bottom) to 1 (top).
