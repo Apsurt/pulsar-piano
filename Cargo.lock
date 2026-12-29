@@ -3139,6 +3139,7 @@ version = "0.1.0"
 dependencies = [
  "pulsar-engine",
  "pulsar-plugins",
+ "pulsar-score",
  "pulsar-song",
  "serde",
  "serde_json",
@@ -3173,6 +3174,17 @@ dependencies = [
  "serde",
  "serde_json",
  "vst3-host",
+]
+
+[[package]]
+name = "pulsar-score"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "pulsar-song",
+ "serde",
+ "serde_json",
+ "tar",
 ]
 
 [[package]]

@@ -86,7 +86,7 @@
     if (practice) {
       practice.update(dt);
       if (live.songView === "falling") drawFalling(practice);
-      else drawTape(practice);
+      else if (live.songView === "tape") drawTape(practice);
     }
 
     ctx.globalCompositeOperation = "lighter";

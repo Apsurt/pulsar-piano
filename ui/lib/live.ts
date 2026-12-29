@@ -3,7 +3,8 @@ import type { Practice } from "./practice";
 
 export type Beam = { key: number; velocity: number; born: number; released: number | null };
 export type Flare = { key: number; velocity: number; born: number };
-export type SongView = "falling" | "tape";
+/** falling, tape: drawn by the stage. sheet: SheetMusic.svelte, over it. */
+export type SongView = "falling" | "tape" | "sheet";
 
 export const live = {
   /** 0 = key up */

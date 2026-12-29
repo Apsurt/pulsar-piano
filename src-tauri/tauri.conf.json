@@ -4,9 +4,9 @@
   "version": "../package.json",
   "identifier": "com.apsurt.pulsar",
   "build": {
-    "beforeDevCommand": "npm run vite:dev",
+    "beforeDevCommand": "npm run lilypond -- --optional && npm run vite:dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run vite:build",
+    "beforeBuildCommand": "npm run lilypond && npm run vite:build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -32,6 +32,9 @@
     "createUpdaterArtifacts": true,
     "category": "Music",
     "shortDescription": "Piano",
+    "resources": {
+      "resources/": "resources/"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

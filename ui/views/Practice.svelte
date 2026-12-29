@@ -9,6 +9,7 @@
   import ReviewPanel from "../lib/ReviewPanel.svelte";
   import Segmented from "../lib/Segmented.svelte";
   import Sheet from "../lib/Sheet.svelte";
+  import SheetMusic from "../lib/SheetMusic.svelte";
   import TopBar from "../lib/TopBar.svelte";
   import SoundPicker from "../lib/SoundPicker.svelte";
   import { TrackSounds } from "../lib/trackSounds";
@@ -358,7 +359,11 @@
     savePracticePrefs();
   }
 
+  /** What the Sheet music button goes back to. */
+  let otherView: SongView = live.songView === "sheet" ? "falling" : live.songView;
+
   function setView(v: SongView) {
+    if (v !== "sheet") otherView = v;
     view = v;
     live.songView = v;
   }
@@ -396,6 +401,17 @@
           Takes
         </button>
       {/if}
+      <button
+        class="options"
+        class:active={view === "sheet"}
+        aria-pressed={view === "sheet"}
+        onclick={() => setView(view === "sheet" ? otherView : "sheet")}
+      >
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+          <path d="M9 18V6l10-2v12" /><circle class="fill" cx="6.5" cy="18" r="2.8" /><circle class="fill" cx="16.5" cy="16" r="2.8" />
+        </svg>
+        Sheet music
+      </button>
       <div class="anchor">
         <button class="options" aria-expanded={optionsOpen} onclick={() => (optionsOpen = !optionsOpen)}>
           <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
@@ -534,8 +550,9 @@
                 value={view}
                 onchange={setView}
                 options={[
-                  { value: "falling", label: "Falling notes" },
-                  { value: "tape", label: "Note names" },
+                  { value: "falling", label: "Falling" },
+                  { value: "tape", label: "Names" },
+                  { value: "sheet", label: "Sheet music" },
                 ]}
               />
             </div>
@@ -575,7 +592,12 @@
   </TopBar>
 </div>
 
-{#if lines.length && showLyrics && !reviewing}
+{#if view === "sheet" && !reviewing}
+  <SheetMusic {practice} {song} {songId} tracks={selection} lyrics={showLyrics && lines.length > 0} />
+{/if}
+
+<!-- Sheet music has the words under its notes. -->
+{#if lines.length && showLyrics && !reviewing && view !== "sheet"}
   <div class="lyrics-layer" transition:fly={{ y: -8, duration: 260, easing: cubicOut }}>
     <Lyrics {lines} {time} singers={song.singers} />
   </div>
@@ -722,6 +744,10 @@
     background: rgba(22, 22, 29, 0.6);
     font-size: 13px;
     font-weight: 500;
+  }
+  .options.active {
+    border-color: rgba(127, 212, 255, 0.4);
+    color: var(--tint);
   }
   .sheet {
     display: grid;

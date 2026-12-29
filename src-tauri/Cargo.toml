@@ -15,6 +15,7 @@ tauri-build = { version = "2.7.4", features = [] }
 [dependencies]
 pulsar-engine = { path = "../crates/engine" }
 pulsar-plugins = { path = "../crates/plugins" }
+pulsar-score = { path = "../crates/score" }
 pulsar-song = { version = "0.1.0", path = "../crates/song" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

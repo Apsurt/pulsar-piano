@@ -9,6 +9,7 @@
     "build:dev": "tauri build --config src-tauri/tauri.dev.conf.json",
     "vite:dev": "vite",
     "vite:build": "vite build",
+    "lilypond": "node scripts/lilypond.mjs",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "vitest run",
     "tauri": "tauri"

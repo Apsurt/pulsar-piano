@@ -1,5 +1,6 @@
 mod plugins;
 mod settings;
+mod sheet;
 mod songs;
 mod sounds;
 
@@ -356,6 +357,7 @@ pub fn run() {
             std::fs::create_dir_all(&sounds)?;
             let settings_path = data.join("settings.toml");
             let settings = Settings::load(&settings_path);
+            app.manage(sheet::Drawer::default());
             app.manage(plugins::Installed::default());
             app.manage(sounds::Layers::default());
             plugins::init(app.handle(), data.join("plugins"));
@@ -402,6 +404,7 @@ pub fn run() {
             install_update,
             songs::list_songs,
             songs::get_song,
+            sheet::engrave_song,
             songs::import_songs_dialog,
             songs::import_song_files,
             songs::get_takes,

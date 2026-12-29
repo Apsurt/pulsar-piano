@@ -13,6 +13,7 @@ UI ──commands──► engine control (instrument, volume, …)
 ```
 crates/engine/   MIDI, audio, instruments. Pure Rust, no Tauri dependency
 crates/song/     Song model, MIDI import, song library (JSON in app data)
+crates/score/    Sheet music: a song written out for LilyPond, and its drawing read back
 src-tauri/       Tauri commands/events, thin shell around engine and songs
 ui/              Svelte 5 + Vite + TS frontend
 ```
@@ -32,6 +33,23 @@ in `app_data_dir()`, never next to the binary.
 
 Other scripts: `npm run check` (svelte-check), `npm run build:dev` (installable dev build).
 `npm run build` produces a signed release build and needs the signing key env vars below.
+
+## Sheet music
+
+MIDI only says when keys go down and up. `crates/score` works out the rest (note values, bars, voices, clefs,
+key signatures, note names), writes it as [LilyPond](https://lilypond.org) source and runs LilyPond on it.
+Noteheads and bar lines are drawn in colours that are really numbers, which is how the app knows where each note
+ended up and can follow the song across the page (`src/ink.rs`).
+
+LilyPond (GPL, a separate program) ships inside the app as one archive, unpacked into the app's cache folder the
+first time sheet music is opened. `npm run lilypond` downloads it for the platform being built; `npm run dev` and
+the builds do that by themselves. To change its version, change it and the checksums in `scripts/lilypond.mjs`.
+
+To see what a song turns into without the app:
+
+```bash
+cargo run -p pulsar-score --example engrave -- src-tauri/resources/lilypond.tar.gz out song.json
+```
 
 ## Release
 
