@@ -2,6 +2,7 @@
 
 use std::f32::consts::TAU;
 
+use super::audible;
 use crate::{Instrument, MidiEvent, event::CC_SUSTAIN};
 
 const VOICES: usize = 32;
@@ -88,7 +89,7 @@ impl Pulse {
 impl Instrument for Pulse {
     fn handle(&mut self, event: MidiEvent) {
         match event {
-            MidiEvent::NoteOn { key, velocity, .. } => self.note_on(key, velocity),
+            MidiEvent::NoteOn { key, velocity, .. } => self.note_on(key, audible(velocity)),
             MidiEvent::NoteOff { key, .. } => self.note_off(key),
             MidiEvent::ControlChange {
                 controller: CC_SUSTAIN,

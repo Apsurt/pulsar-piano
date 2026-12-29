@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use rustysynth::{SoundFont, Synthesizer, SynthesizerSettings};
 
+use super::audible;
 use crate::{Instrument, MidiEvent};
 
 /// An .sf2 file played through rustysynth.
@@ -39,7 +40,10 @@ impl SoundFontInstrument {
 impl Instrument for SoundFontInstrument {
     fn handle(&mut self, event: MidiEvent) {
         // Everything plays on channel 0 so any keyboard, whatever channel it sends on, hits the loaded preset.
-        let [status, d1, d2] = event.to_bytes();
+        let [status, d1, mut d2] = event.to_bytes();
+        if matches!(event, MidiEvent::NoteOn { .. }) {
+            d2 = audible(d2);
+        }
         self.synth
             .process_midi_message(0, (status & 0xF0) as i32, d1 as i32, d2 as i32);
     }
