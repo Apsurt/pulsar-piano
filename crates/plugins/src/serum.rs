@@ -313,10 +313,12 @@ fn md5(data: &[u8]) -> [u8; 16] {
     message.extend_from_slice(&((data.len() as u64).wrapping_mul(8)).to_le_bytes());
 
     let mut state: [u32; 4] = [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476];
-    for block in message.chunks_exact(64) {
+    for block in message.as_chunks::<64>().0 {
         let words: Vec<u32> = block
-            .chunks_exact(4)
-            .map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|w| u32::from_le_bytes(*w))
             .collect();
         let [mut a, mut b, mut c, mut d] = state;
         for i in 0..64 {
@@ -337,8 +339,8 @@ fn md5(data: &[u8]) -> [u8; 16] {
         }
     }
     let mut out = [0u8; 16];
-    for (chunk, s) in out.chunks_exact_mut(4).zip(state) {
-        chunk.copy_from_slice(&s.to_le_bytes());
+    for (chunk, s) in out.as_chunks_mut::<4>().0.iter_mut().zip(state) {
+        *chunk = s.to_le_bytes();
     }
     out
 }
