@@ -8,9 +8,22 @@ export type Track = { name: string; sound?: TrackSound };
 /** An instrument as `engine.instruments()` lists it and, for a plugin in PATCH_PLUGINS, one of its own sounds (a Patch id). */
 export type TrackSound = { instrument: string; patch?: string };
 /** `track` indexes Song.tracks. `finger`: which finger plays it, 1 (thumb) to 5 (little finger), if marked. */
-export type SongNote = { key: number; start: number; length: number; velocity: number; track: number; finger?: number };
-/** A syllable of the lyrics, on a beat. A trailing `-` joins it to the next one; `line` starts a new line. */
-export type Lyric = { beat: number; text: string; line?: boolean };
+export type SongNote = {
+  key: number;
+  start: number;
+  length: number;
+  velocity: number;
+  track: number;
+  finger?: number;
+};
+/** A syllable of the lyrics, on a beat. A trailing `-` joins it to the next one; `line` starts a new line.
+ *  `singer` indexes Song.singers (none: the first). */
+export type Lyric = {
+  beat: number;
+  text: string;
+  line?: boolean;
+  singer?: number;
+};
 export type Song = {
   version: number;
   title: string;
@@ -20,8 +33,10 @@ export type Song = {
   /** At least one. */
   tracks: Track[];
   notes: SongNote[];
-  /** Sorted by beat; songs from before lyrics have none. */
+  /** Sorted by beat, then singer; songs from before lyrics have none. */
   lyrics?: Lyric[];
+  /** Who sings, for songs with more than one voice (a duet, a lead and a choir). None: one voice. */
+  singers?: string[];
 };
 export type SongSummary = {
   id: string;

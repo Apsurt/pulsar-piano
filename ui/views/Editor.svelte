@@ -78,7 +78,8 @@
 
   const undoStack: string[] = [];
   const redoStack: string[] = [];
-  const snapshot = () => JSON.stringify({ notes: doc.notes, tracks: doc.tracks, lyrics: doc.lyrics });
+  const snapshot = () =>
+    JSON.stringify({ notes: doc.notes, tracks: doc.tracks, lyrics: doc.lyrics, singers: doc.singers ?? [] });
 
   /** Call before a change to the notes or tracks, so it can be undone. */
   function remember() {
@@ -91,8 +92,9 @@
     const state = from.pop();
     if (state === undefined) return;
     to.push(snapshot());
-    ({ notes: doc.notes, tracks: doc.tracks, lyrics: doc.lyrics } = JSON.parse(state));
+    ({ notes: doc.notes, tracks: doc.tracks, lyrics: doc.lyrics, singers: doc.singers } = JSON.parse(state));
     selectedLyric = null;
+    singer = Math.min(singer, Math.max(0, doc.singers!.length - 1));
     track = Math.min(track, doc.tracks.length - 1);
     selected = null;
     changed();
@@ -328,16 +330,64 @@
   }
 
   // ---- Lyrics: pasted text spread over the current track's notes, one syllable per note ---------
+  // Each syllable belongs to a singer. Songs start with one unnamed voice; adding a singer names it and
+  // the new one, and from then on pasting, clearing and moving syllables is about the chosen singer only.
 
   let lyricsOpen = $state(false);
   let lyricsText = $state("");
   let lyricsInfo = $state<string | null>(null);
   /** A syllable picked on the roll's left edge: ↑/↓ move it between notes, Delete removes it. */
   let selectedLyric: Lyric | null = null;
+  /** Whose lyrics the panel adds and clears: an index into doc.singers (0 when there are none). */
+  let singer = $state(0);
+  const singerList = $derived.by(() => {
+    void version;
+    return [...(doc.singers ?? [])];
+  });
+  const ownLyric = (l: Lyric) => (l.singer ?? 0) === singer;
   const lyricCount = $derived.by(() => {
     void version;
-    return doc.lyrics!.length;
+    void singer;
+    return doc.lyrics!.filter(ownLyric).length;
   });
+
+  /** The first singer added names the voice the lyrics so far are in, so it comes with a second one. */
+  function addSinger() {
+    remember();
+    const names = doc.singers?.length ? doc.singers : ["Singer 1"];
+    doc.singers = [...names, `Singer ${names.length + 1}`];
+    singer = doc.singers.length - 1;
+    lyricsInfo = "Name the singer, then paste their lines: they go on the notes of the selected track.";
+    changed();
+  }
+
+  function renameSinger(name: string) {
+    const clean = name.trim();
+    if (!doc.singers?.[singer] || !clean || clean === doc.singers[singer]) return;
+    remember();
+    doc.singers[singer] = clean;
+    changed();
+  }
+
+  /** Takes the singer and their lyrics out; with one left, the song is back to a single voice. */
+  function removeSinger() {
+    if (!doc.singers?.length) return;
+    remember();
+    const gone = singer;
+    doc.lyrics = doc.lyrics!.filter((l) => (l.singer ?? 0) !== gone);
+    for (const l of doc.lyrics) {
+      const was = l.singer ?? 0;
+      const now = was > gone ? was - 1 : was;
+      if (now) l.singer = now;
+      else delete l.singer;
+    }
+    doc.singers = doc.singers.filter((_, i) => i !== gone);
+    if (doc.singers.length < 2) doc.singers = [];
+    singer = Math.max(0, Math.min(gone, doc.singers.length - 1));
+    selectedLyric = null;
+    lyricsInfo = "Singer removed, with their lyrics.";
+    changed();
+  }
   const trackStarts = () => [...new Set(doc.notes.filter((n) => n.track === track).map((n) => n.start))].sort((a, b) => a - b);
 
   /** Places the pasted lyrics from the cursor (replacing any already there) and moves the cursor past them. */
@@ -350,10 +400,10 @@
       return;
     }
     remember();
+    if (singer) for (const l of lyrics) l.singer = singer;
     const last = lyrics[lyrics.length - 1].beat;
-    doc.lyrics = [...doc.lyrics!.filter((l) => l.beat < cursor - 1e-6 || l.beat > last + 1e-6), ...lyrics].sort(
-      (a, b) => a.beat - b.beat,
-    );
+    const kept = doc.lyrics!.filter((l) => !ownLyric(l) || l.beat < cursor - 1e-6 || l.beat > last + 1e-6);
+    doc.lyrics = [...kept, ...lyrics].sort((a, b) => a.beat - b.beat || (a.singer ?? 0) - (b.singer ?? 0));
     lyricsInfo = left
       ? `${left} syllable${left === 1 ? "" : "s"} didn't fit: no more notes on this track.`
       : `Placed ${lyrics.length} syllables. Paste the next lines to carry on.`;
@@ -365,12 +415,13 @@
     changed();
   }
 
+  /** Clears the chosen singer's lyrics (all of them, with one voice). */
   function clearLyrics() {
-    if (!doc.lyrics!.length) return;
+    if (!doc.lyrics!.some(ownLyric)) return;
     remember();
-    doc.lyrics = [];
+    doc.lyrics = doc.lyrics!.filter((l) => !ownLyric(l));
     selectedLyric = null;
-    lyricsInfo = "Lyrics cleared.";
+    lyricsInfo = singerList.length ? `${singerList[singer]}'s lyrics cleared.` : "Lyrics cleared.";
     changed();
   }
 
@@ -380,11 +431,13 @@
     if (!lyric) return;
     const starts = trackStarts();
     const target = dir > 0 ? starts.find((s) => s > lyric.beat + 1e-6) : starts.findLast((s) => s < lyric.beat - 1e-6);
-    if (target === undefined || doc.lyrics!.some((l) => l !== lyric && Math.abs(l.beat - target) < 1e-6)) return;
+    const same = (l: Lyric) => (l.singer ?? 0) === (lyric.singer ?? 0);
+    if (target === undefined || doc.lyrics!.some((l) => l !== lyric && same(l) && Math.abs(l.beat - target) < 1e-6))
+      return;
     remember();
     // The undo snapshot is a copy, so the selected syllable is still this one.
     lyric.beat = target;
-    doc.lyrics!.sort((a, b) => a.beat - b.beat);
+    doc.lyrics!.sort((a, b) => a.beat - b.beat || (a.singer ?? 0) - (b.singer ?? 0));
     reveal(target);
     changed();
   }
@@ -537,24 +590,36 @@
     }
     ctx.textAlign = "left";
 
-    // Lyrics down the left edge, each at its beat; a syllable starting a line is marked ¶.
+    // Lyrics down the left edge, each at its beat; a syllable starting a line is marked ¶. With more than
+    // one singer each has a coloured dot, the chosen singer's are brighter, and syllables that would
+    // overlap move over to the right.
     lyricHits = [];
     ctx.font = "600 11px 'Inter Variable', sans-serif";
     ctx.textBaseline = "middle";
+    const duet = (doc.singers?.length ?? 0) > 1;
     for (const lyric of doc.lyrics!) {
       const y = yOf(lyric.beat);
       if (y < -10 || y > h + 10) continue;
       // An empty syllable is an instrumental break (three dots while practicing).
       const text = (lyric.line ? "¶ " : "") + (lyric.text || "• • •");
-      const tw = ctx.measureText(text).width + 12;
-      const x = 28;
+      const dot = duet ? 9 : 0;
+      const tw = ctx.measureText(text).width + 12 + dot;
+      let x = 28;
+      for (const hit of lyricHits) if (Math.abs(hit.y - y) < 18 && x < hit.x + hit.w + 4) x = hit.x + hit.w + 4;
       const picked = lyric === selectedLyric;
+      const theirs = !duet || (lyric.singer ?? 0) === singer;
       ctx.fillStyle = picked ? rgba(PULSE, 0.95) : "rgba(22,22,29,0.88)";
       ctx.beginPath();
       ctx.roundRect(x, y - 9, tw, 18, 6);
       ctx.fill();
-      ctx.fillStyle = picked ? "#0a0a0f" : "rgba(242,242,247,0.92)";
-      ctx.fillText(text, x + 6, y + 0.5);
+      if (duet) {
+        ctx.fillStyle = rgba(trackColor(lyric.singer ?? 0), theirs || picked ? 1 : 0.5);
+        ctx.beginPath();
+        ctx.arc(x + 9, y, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = picked ? "#0a0a0f" : theirs ? "rgba(242,242,247,0.92)" : "rgba(242,242,247,0.5)";
+      ctx.fillText(text, x + 6 + dot, y + 0.5);
       lyricHits.push({ lyric, x, y, w: tw });
     }
 
@@ -870,6 +935,39 @@
           fitFromCursor();
         }}
       >
+        <div class="singers">
+          <span class="dim help">Sung by</span>
+          {#if singerList.length}
+            {#each singerList as name, i (i)}
+              <button
+                type="button"
+                class="singer"
+                class:on={i === singer}
+                style:--c={trackCss(i)}
+                aria-pressed={i === singer}
+                onclick={() => (singer = i)}>{name}</button
+              >
+            {/each}
+            {#key `${singer}:${singerList[singer]}`}
+              <input
+                class="singer-name"
+                aria-label="Singer's name"
+                value={singerList[singer]}
+                onchange={(e) => renameSinger(e.currentTarget.value)}
+                onkeydown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    e.currentTarget.blur();
+                  }
+                }}
+              />
+            {/key}
+            <button class="ghost" type="button" onclick={removeSinger}>Remove</button>
+          {:else}
+            <span class="dim help">one voice</span>
+          {/if}
+          <button class="ghost" type="button" onclick={addSinger}>+ Singer</button>
+        </div>
         <label class="sr-only" for="lyrics">Lyrics to add</label>
         <textarea
           id="lyrics"
@@ -886,7 +984,9 @@
             instrumental break · each syllable goes on the next note of the selected track, from the cursor
           </span>
           <span class="lyric-actions">
-            {#if lyricCount}<button class="ghost" type="button" onclick={clearLyrics}>Clear all</button>{/if}
+            {#if lyricCount}<button class="ghost" type="button" onclick={clearLyrics}
+                >{singerList.length ? `Clear ${singerList[singer]}` : "Clear all"}</button
+              >{/if}
             <button class="primary small" type="submit">Fit from cursor</button>
           </span>
         </div>
@@ -1435,6 +1535,41 @@
   .typing textarea {
     font-family: var(--mono);
     resize: vertical;
+  }
+  .singers {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .singer {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--line-strong);
+    background: transparent;
+    color: rgba(242, 242, 247, 0.7);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .singer::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--c);
+  }
+  .singer.on {
+    color: #fff;
+    border-color: var(--c);
+    background: color-mix(in srgb, var(--c) 16%, transparent);
+  }
+  .singer-name {
+    width: 120px;
+    font-size: 12px;
   }
   .lyric-actions {
     display: flex;

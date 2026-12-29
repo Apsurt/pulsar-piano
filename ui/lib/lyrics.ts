@@ -53,42 +53,90 @@ export function fitLyrics(
 
 /** A syllable to show, in song seconds. `joined`: the word goes on into the next syllable (no space). */
 export type Sung = { time: number; end: number; text: string; joined: boolean };
-/** `instrumental`: a break with no words, shown as three dots that fill over it. */
-export type LyricLine = { start: number; end: number; syllables: Sung[]; instrumental: boolean };
+/** `instrumental`: a break with no words, shown as three dots that fill over it. `singer` indexes
+ *  Song.singers (0 when there are none). */
+export type LyricLine = {
+  start: number;
+  end: number;
+  syllables: Sung[];
+  instrumental: boolean;
+  singer: number;
+};
 
 /** A syllable is lit from its start to the next one's, but not for longer than this (seconds). */
 const LONGEST = 1.2;
 /** A break at the very end has nothing after it to say how long it is. */
 const LAST_BREAK = 4;
+/** Lines show up this much before they're sung (seconds). */
+const EARLY = 0.25;
 
-/** The song's lyrics as lines with times. */
+/** The song's lyrics as lines with times, sorted by start. Each singer's lyrics make their own lines, so
+ *  people singing at once (a duet, a choir answering) get lines that overlap in time. */
 export function lyricLines(song: Song): LyricLine[] {
-  const lyrics = [...(song.lyrics ?? [])].sort((a, b) => a.beat - b.beat);
   // The note each syllable is sung on (the shortest starting there, so a long chord doesn't stretch it).
   const noteEnd = new Map<number, number>();
   for (const n of song.notes) noteEnd.set(n.start, Math.min(noteEnd.get(n.start) ?? Infinity, n.start + n.length));
+  const voices = new Map<number, Lyric[]>();
+  for (const lyric of song.lyrics ?? []) {
+    const singer = lyric.singer ?? 0;
+    voices.set(singer, [...(voices.get(singer) ?? []), lyric]);
+  }
   const lines: LyricLine[] = [];
-  for (const [i, lyric] of lyrics.entries()) {
-    const time = secondsAt(song, lyric.beat);
-    const empty = lyric.text === "";
-    if (lyric.line || !lines.length) lines.push({ start: time, end: time, syllables: [], instrumental: empty });
-    const next = lyrics[i + 1];
-    const nextTime = next ? secondsAt(song, next.beat) : Infinity;
-    // A break lasts until the next words. A syllable fills over its note (held notes fill slowly), never past
-    // the next syllable; with no note under it, only briefly.
-    const sungEnd = noteEnd.has(lyric.beat) ? secondsAt(song, noteEnd.get(lyric.beat)!) : time + LONGEST;
-    const end = empty ? (next ? nextTime : time + LAST_BREAK) : Math.min(nextTime, sungEnd);
-    const joined = lyric.text.endsWith("-");
-    const line = lines[lines.length - 1];
-    line.syllables.push({ time, end, text: joined ? lyric.text.slice(0, -1) : lyric.text, joined });
-    line.end = end;
+  for (const [singer, lyrics] of voices) {
+    lyrics.sort((a, b) => a.beat - b.beat);
+    let line: LyricLine | undefined;
+    for (const [i, lyric] of lyrics.entries()) {
+      const time = secondsAt(song, lyric.beat);
+      const empty = lyric.text === "";
+      if (lyric.line || !line) {
+        line = {
+          start: time,
+          end: time,
+          syllables: [],
+          instrumental: empty,
+          singer,
+        };
+        lines.push(line);
+      }
+      const next = lyrics[i + 1];
+      const nextTime = next ? secondsAt(song, next.beat) : Infinity;
+      // A break lasts until the next words. A syllable fills over its note (held notes fill slowly), never past
+      // the next syllable; with no note under it, only briefly.
+      const sungEnd = noteEnd.has(lyric.beat) ? secondsAt(song, noteEnd.get(lyric.beat)!) : time + LONGEST;
+      const end = empty ? (next ? nextTime : time + LAST_BREAK) : Math.min(nextTime, sungEnd);
+      const joined = lyric.text.endsWith("-");
+      line.syllables.push({
+        time,
+        end,
+        text: joined ? lyric.text.slice(0, -1) : lyric.text,
+        joined,
+      });
+      line.end = end;
+    }
+  }
+  lines.sort((a, b) => a.start - b.start || a.singer - b.singer);
+  // A break is over when anyone starts singing again, not only the singer it belongs to.
+  for (const [i, line] of lines.entries()) {
+    const next = lines.slice(i + 1).find((l) => l.start > line.start);
+    if (!line.instrumental || !next || next.start >= line.end) continue;
+    line.end = line.syllables[0].end = next.start;
   }
   return lines;
 }
 
-/** The line being sung at `time` (shown a moment early), or -1 before the first. */
+/** Which lines are lit at `time` (each shown a moment early): every line still being sung, and the latest
+ *  one to start even when it's over, until the next. `current` is the first of them, where the column sits;
+ *  -1 before the first line. */
+export function lyricsAt(lines: LyricLine[], time: number): { current: number; lit: Set<number> } {
+  let latest = -1;
+  for (let i = 0; i < lines.length && lines[i].start <= time + EARLY; i++) latest = i;
+  const lit = new Set<number>();
+  for (let i = 0; i < latest; i++) if (lines[i].end > time + EARLY) lit.add(i);
+  if (latest >= 0) lit.add(latest);
+  return { current: lit.size ? Math.min(...lit) : -1, lit };
+}
+
+/** The line the column follows at `time`: the earliest one still being sung, or -1 before the first. */
 export function lineAt(lines: LyricLine[], time: number): number {
-  let current = -1;
-  for (let i = 0; i < lines.length && lines[i].start <= time + 0.25; i++) current = i;
-  return current;
+  return lyricsAt(lines, time).current;
 }

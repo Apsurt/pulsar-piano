@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fitLyrics, lineAt, lyricLines, splitLyrics } from "./lyrics";
+import { fitLyrics, lineAt, lyricLines, lyricsAt, splitLyrics } from "./lyrics";
 import type { Song } from "./songs";
 
 describe("pasting lyrics", () => {
@@ -104,5 +104,72 @@ describe("showing lyrics", () => {
   it("knows which line is being sung, a moment early", () => {
     const lines = lyricLines(song);
     expect([lineAt(lines, -1), lineAt(lines, 0), lineAt(lines, 3.8), lineAt(lines, 20)]).toEqual([-1, 0, 1, 1]);
+  });
+});
+
+describe("more than one singer", () => {
+  const duet: Song = {
+    version: 2,
+    title: "t",
+    artist: "",
+    tempos: [{ beat: 0, bpm: 60 }],
+    time_signatures: [{ beat: 0, numerator: 4, denominator: 4 }],
+    tracks: [{ name: "Piano" }],
+    notes: [],
+    singers: ["Eliza", "Women"],
+    lyrics: [
+      { beat: 0, text: "", line: true },
+      { beat: 2, text: "I'm", line: true },
+      { beat: 2.5, text: "so", line: true, singer: 1 },
+      { beat: 3, text: "in-" },
+      { beat: 3.5, text: "help-", singer: 1 },
+      { beat: 4, text: "to" },
+      { beat: 4.5, text: "less", singer: 1 },
+      { beat: 8, text: "you", line: true },
+    ],
+  };
+
+  it("keeps each singer's syllables on their own lines", () => {
+    const lines = lyricLines(duet);
+    const words = lines.map((l) => [
+      l.singer,
+      l.syllables
+        .map((s) => s.text + (s.joined ? "" : " "))
+        .join("")
+        .trim(),
+    ]);
+    expect(words).toEqual([
+      [0, ""],
+      [0, "I'm into"],
+      [1, "so helpless"],
+      [0, "you"],
+    ]);
+  });
+
+  it("ends a break when anyone starts singing", () => {
+    const [intro] = lyricLines({
+      ...duet,
+      lyrics: [
+        { beat: 0, text: "", line: true },
+        { beat: 1, text: "hey", line: true, singer: 1 },
+        { beat: 6, text: "la", line: true },
+      ],
+    });
+    expect(intro).toMatchObject({ instrumental: true, end: 1 });
+  });
+
+  it("lights every line being sung at once, the column on the first", () => {
+    const lines = lyricLines(duet);
+    const at = (t: number) => {
+      const { current, lit } = lyricsAt(lines, t);
+      return [current, [...lit].sort()];
+    };
+    expect(at(2.1)).toEqual([1, [1]]);
+    // The women come in while Eliza is still singing her line.
+    expect(at(3.6)).toEqual([1, [1, 2]]);
+    // Eliza's line is over; theirs stays lit until the next words.
+    expect(at(6)).toEqual([2, [2]]);
+    expect(at(8)).toEqual([3, [3]]);
+    expect(lineAt(lines, -1)).toBe(-1);
   });
 });

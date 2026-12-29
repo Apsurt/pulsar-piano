@@ -107,6 +107,7 @@ pub fn from_midi(bytes: &[u8], title: &str) -> Result<Song, String> {
         tracks,
         notes,
         lyrics: Vec::new(),
+        singers: Vec::new(),
     }
     .normalized())
 }

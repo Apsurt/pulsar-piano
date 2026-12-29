@@ -577,7 +577,7 @@
 
 {#if lines.length && showLyrics && !reviewing}
   <div class="lyrics-layer" transition:fly={{ y: -8, duration: 260, easing: cubicOut }}>
-    <Lyrics {lines} {time} />
+    <Lyrics {lines} {time} singers={song.singers} />
   </div>
 {/if}
 

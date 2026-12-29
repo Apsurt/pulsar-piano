@@ -68,6 +68,13 @@ pub struct Lyric {
     /// Starts a new line.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub line: bool,
+    /// Who sings it: an index into `Song::singers`. Only written when it isn't the first singer.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub singer: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -98,9 +105,13 @@ pub struct Song {
     pub tracks: Vec<Track>,
     /// Sorted by start, then key.
     pub notes: Vec<Note>,
-    /// Sorted by beat. Songs from before lyrics have none.
+    /// Sorted by beat, then singer. Songs from before lyrics have none.
     #[serde(default)]
     pub lyrics: Vec<Lyric>,
+    /// The names of the people singing, for songs where more than one does (a duet, a lead and a choir).
+    /// None: the lyrics are one voice.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub singers: Vec<String>,
 }
 
 impl Song {
@@ -154,7 +165,12 @@ impl Song {
         }
         self.notes
             .sort_by(|a, b| a.start.total_cmp(&b.start).then(a.key.cmp(&b.key)));
-        self.lyrics.sort_by(|a, b| a.beat.total_cmp(&b.beat));
+        let last_singer = self.singers.len().saturating_sub(1);
+        for lyric in &mut self.lyrics {
+            lyric.singer = lyric.singer.min(last_singer);
+        }
+        self.lyrics
+            .sort_by(|a, b| a.beat.total_cmp(&b.beat).then(a.singer.cmp(&b.singer)));
         self
     }
 
@@ -220,6 +236,7 @@ mod tests {
             time_signatures: vec![],
             tracks: vec![],
             lyrics: vec![],
+            singers: vec![],
             notes: vec![Note {
                 key: 60,
                 start: 4.0,
@@ -293,6 +310,32 @@ mod tests {
         // Older songs have none.
         let old = r#"{"version":2,"title":"t","tempos":[],"time_signatures":[],"notes":[]}"#;
         assert!(Song::from_json(old).unwrap().lyrics.is_empty());
+    }
+
+    #[test]
+    fn lyrics_belong_to_singers() {
+        let text = r#"{"version":2,"title":"t","tempos":[],"time_signatures":[],"notes":[],
+            "singers":["Eliza","Hamilton"],
+            "lyrics":[{"beat":0,"text":"yo","singer":1},{"beat":0,"text":"oh"},{"beat":1,"text":"hm","singer":7}]}"#;
+        let s = Song::from_json(text).unwrap();
+        let sung: Vec<_> = s
+            .lyrics
+            .iter()
+            .map(|l| (l.text.as_str(), l.singer))
+            .collect();
+        // Sorted by beat, then singer; a singer that isn't there becomes the last one.
+        assert_eq!(sung, vec![("oh", 0), ("yo", 1), ("hm", 1)]);
+        // The first singer isn't written, nor are singers when there are none.
+        let saved = serde_json::to_string(&s.lyrics[..2]).unwrap();
+        assert_eq!(
+            saved,
+            r#"[{"beat":0.0,"text":"oh"},{"beat":0.0,"text":"yo","singer":1}]"#
+        );
+        let solo = r#"{"version":2,"title":"t","tempos":[],"time_signatures":[],"notes":[],
+            "lyrics":[{"beat":0,"text":"la","singer":2}]}"#;
+        let s = Song::from_json(solo).unwrap();
+        assert_eq!(s.lyrics[0].singer, 0);
+        assert!(!serde_json::to_string(&s).unwrap().contains("singer"));
     }
 
     #[test]
