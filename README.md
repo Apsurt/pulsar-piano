@@ -45,13 +45,3 @@ The `release` workflow builds Windows (NSIS, per-user), macOS (arm64 + x64) and 
 Installed apps poll `releases/latest/download/latest.json` for updates.
 
 The app version comes from `package.json` only. The tag must match it, and CI checks that.
-
-### Updater signing key
-
-Updates are signed. The private key is `~/.tauri/pulsar.key` (password in
-`~/.tauri/pulsar.key.password`). Both are stored as repo secrets `TAURI_SIGNING_PRIVATE_KEY` and
-`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. **Back the key up.** If it's lost, installed copies can
-never auto-update again. For a local `npm run build`, export both as env vars.
-
-Builds are not code-signed, so Windows SmartScreen and macOS Gatekeeper will warn on first
-install (on macOS: `xattr -cr /Applications/Pulsar.app`).
