@@ -706,6 +706,23 @@
                 ]}
               />
             </div>
+            {#if view === "sheet"}
+              <div class="field">
+                <span class="label">Note names <span class="dim">(on the sheet music)</span></span>
+                <Segmented
+                  label="Note names"
+                  value={practicePrefs.sheetNames ? "show" : "hide"}
+                  onchange={(v) => {
+                    practicePrefs.sheetNames = v === "show";
+                    savePracticePrefs();
+                  }}
+                  options={[
+                    { value: "show", label: "Show" },
+                    { value: "hide", label: "Hide" },
+                  ]}
+                />
+              </div>
+            {/if}
             <div class="field">
               <span class="label">Speed <span class="dim">(fader 1)</span></span>
               <div class="stepper" role="group" aria-label="Speed">
@@ -743,7 +760,7 @@
 </div>
 
 {#if view === "sheet" && !reviewing}
-  <SheetMusic bind:this={sheetMusic} {practice} {song} {songId} tracks={selection} lyrics={showLyrics && lines.length > 0} />
+  <SheetMusic bind:this={sheetMusic} {practice} {song} {songId} tracks={selection} lyrics={showLyrics && lines.length > 0} names={practicePrefs.sheetNames} />
 {/if}
 
 <!-- Sheet music has the words under its notes. -->

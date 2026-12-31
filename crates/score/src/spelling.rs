@@ -166,6 +166,14 @@ fn resolution(notes: &[pulsar_song::Note], mut i: usize) -> Option<&pulsar_song:
     None
 }
 
+/// A note's name as it's said: C♯, B♭. (Without its octave: the staff shows that.)
+pub fn label(name: i32) -> String {
+    let letter = ["F", "C", "G", "D", "A", "E", "B"][(name + 1).rem_euclid(7) as usize];
+    let sharps = (name + 1).div_euclid(7);
+    let accidental = if sharps < 0 { "♭" } else { "♯" }.repeat(sharps.unsigned_abs() as usize);
+    format!("{letter}{accidental}")
+}
+
 /// A note in LilyPond's (Dutch) names: `cis'` is C♯4, `bes,` is B♭2.
 pub fn pitch(key: u8, name: i32) -> String {
     let letter = ["f", "c", "g", "d", "a", "e", "b"][(name + 1).rem_euclid(7) as usize];
@@ -188,6 +196,12 @@ pub fn key_command(signature: i32) -> String {
 mod tests {
     use super::*;
     use crate::meter::bars;
+
+    #[test]
+    fn says_names() {
+        let said: Vec<String> = [0, 6, 7, -2, -9, 13].map(label).into();
+        assert_eq!(said, ["C", "F♯", "C♯", "B♭", "B♭♭", "F♯♯"]);
+    }
 
     fn names(notes: &[(u8, f64, f64)]) -> (i32, Vec<String>) {
         let song = crate::tests::song(notes);

@@ -54,10 +54,12 @@ type PracticePrefs = {
   muteWrong: boolean;
   /** Show the lyrics of songs that have them. */
   lyrics: boolean;
+  /** Write every note's name on it in the sheet music. */
+  sheetNames: boolean;
 };
 
 function loadPracticePrefs(): PracticePrefs {
-  const defaults: PracticePrefs = { loop: false, leadIn: 2, tracks: {}, heard: {}, sections: {}, accompany: false, muteWrong: false, lyrics: true };
+  const defaults: PracticePrefs = { loop: false, leadIn: 2, tracks: {}, heard: {}, sections: {}, accompany: false, muteWrong: false, lyrics: true, sheetNames: false };
   try {
     return { ...defaults, ...JSON.parse(localStorage.getItem(PRACTICE_PREFS) ?? "{}") };
   } catch {

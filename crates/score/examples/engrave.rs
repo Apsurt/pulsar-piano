@@ -1,4 +1,5 @@
 //! Writes songs out as sheet music: `cargo run -p pulsar-score --example engrave -- <lilypond.tar.gz> <out folder> <song.json>…`
+//! With `NAMES=1`, the notes have their names on them.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -18,6 +19,7 @@ fn main() {
         let options = Options {
             tracks: (0..song.tracks.len()).collect(),
             lyrics: true,
+            names: std::env::var_os("NAMES").is_some(),
         };
         let Some(score) = write(&song, &options) else {
             println!("{name}: no notes");

@@ -30,18 +30,26 @@ impl Drawer {
     }
 }
 
-/// A song's sheet music: these tracks of it, with or without the lyrics.
+/// A song's sheet music: these tracks of it, with or without the lyrics and the notes' names.
 #[tauri::command]
 pub async fn engrave_song(
     app: AppHandle,
     id: String,
     tracks: Vec<usize>,
     lyrics: bool,
+    names: bool,
 ) -> Result<Engraving, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let song = app.state::<Songs>().0.load(&id)?;
-        let score = pulsar_score::write(&song, &Options { tracks, lyrics })
-            .ok_or("There are no notes to write down")?;
+        let score = pulsar_score::write(
+            &song,
+            &Options {
+                tracks,
+                lyrics,
+                names,
+            },
+        )
+        .ok_or("There are no notes to write down")?;
         score.engrave(&*app.state::<Drawer>().lilypond(&app)?)
     })
     .await

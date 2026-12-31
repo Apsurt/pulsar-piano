@@ -24,6 +24,16 @@ pub struct Head {
     /// Where it's written, in beats.
     pub beat: f64,
     pub grace: bool,
+    /// Its name, if names are wanted on the notes.
+    pub label: Option<String>,
+    pub shape: Shape,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    Solid,
+    Half,
+    Whole,
 }
 
 /// A drawn score. Everything is in the drawing's own units.
@@ -48,7 +58,8 @@ pub struct System {
     pub right: f64,
     /// What's drawn there, as the inside of an SVG the size of the whole page. In `currentColor`: noteheads
     /// are `.note` with `data-n` (indexes into the song's notes, separated by spaces); also `.staff`, `.bar`,
-    /// `.finger` and `.lyric`.
+    /// `.finger` and `.lyric`. With their names on them they are `.name`
+    /// too, and `.hollow` for half and whole notes.
     pub music: String,
 }
 
@@ -74,6 +85,8 @@ pub fn read(svg: &str, heads: &[Head], staves: usize, name: &str) -> Result<Engr
     // (tick, x, y)
     let mut bars: Vec<(u32, f64, f64)> = Vec::new();
     let mut found: Vec<(usize, f64)> = Vec::new();
+    // (head, x, y)
+    let mut named: Vec<(usize, f64, f64)> = Vec::new();
     // Each thing drawn, and its height.
     let mut drawn: Vec<(f64, String)> = Vec::new();
     for shape in shapes(music) {
@@ -99,6 +112,10 @@ pub fn read(svg: &str, heads: &[Head], staves: usize, name: &str) -> Result<Engr
                     let i = (number - HEAD) as usize;
                     if let Some(h) = heads.get(i) {
                         found.push((i, x));
+                        if h.label.is_some() {
+                            named.push((i, x, y));
+                            continue;
+                        }
                         let ids: Vec<String> = h.ids.iter().map(usize::to_string).collect();
                         let _ = write!(out, " class=\"note\" data-n=\"{}\"", ids.join(" "));
                     }
@@ -128,6 +145,12 @@ pub fn read(svg: &str, heads: &[Head], staves: usize, name: &str) -> Result<Engr
             music: String::new(),
         })
         .collect();
+    // Last, so nothing is drawn over them.
+    for (i, x, y) in named {
+        if let Some(label) = &heads[i].label {
+            drawn.push((y, named_head(&heads[i], label, x, y, space)));
+        }
+    }
     for (y, shape) in drawn {
         // Between two systems, whichever is nearer.
         let system = (1..systems.len())
@@ -142,6 +165,35 @@ pub fn read(svg: &str, heads: &[Head], staves: usize, name: &str) -> Result<Engr
         anchors: anchors(&systems, &bars, &found, heads, space),
         systems,
     })
+}
+
+/// A notehead with its name on it, instead of LilyPond's: a plain oval, as wide as the name needs. Hollow ones
+/// are filled in, as the staff lines would run through the name.
+fn named_head(head: &Head, label: &str, x: f64, y: f64, space: f64) -> String {
+    let size = if head.grace { 0.75 * space } else { space };
+    let whole = head.shape == Shape::Whole;
+    let middle = x + if whole { 0.98 } else { 0.66 } * size;
+    let (width, font) = match label.chars().count() {
+        1 => (0.72, 0.94),
+        2 => (0.86, 0.84),
+        _ => (0.98, 0.66),
+    };
+    let hollow = head.shape != Shape::Solid;
+    // A ring's line is drawn half outside it.
+    let line = if hollow { 0.12 * size } else { 0.0 };
+    let across = if whole { 1.0 } else { width } * size - line / 2.0;
+    let up = 0.56 * size - line / 2.0;
+    let font = font * size;
+    let ids: Vec<String> = head.ids.iter().map(usize::to_string).collect();
+    format!(
+        "<g class=\"note name{}\" data-n=\"{}\">\
+         <ellipse cx=\"{middle:.2}\" cy=\"{y:.2}\" rx=\"{across:.2}\" ry=\"{up:.2}\" stroke-width=\"{line:.2}\"/>\
+         <text x=\"{middle:.2}\" y=\"{:.2}\" font-size=\"{font:.2}\" text-anchor=\"middle\">{label}</text></g>",
+        if hollow { " hollow" } else { "" },
+        ids.join(" "),
+        // Capitals are 0.73 of the font's size: half of that below the middle.
+        y + 0.365 * font,
+    )
 }
 
 /// The drawing's shapes: a path on a line of its own, or a group of glyphs over several.
@@ -350,6 +402,8 @@ mod tests {
             ids: vec![id],
             beat,
             grace: false,
+            label: (id == 5).then(|| "D".to_owned()),
+            shape: Shape::Half,
         });
         let e = read(&svg, &heads, 1, "a-").unwrap();
         assert_eq!(e.systems.len(), 2);
@@ -367,8 +421,14 @@ mod tests {
             ]
         );
         // Drawn with the system it's nearest to.
-        let note = r#"<g fill="currentColor" class="note" data-n="5" fill-opacity="1">"#;
+        let note = r#"<g fill="currentColor" class="note" data-n="3" fill-opacity="1">"#;
         assert!(first.music.contains(note));
+        // With its name on it, it's ours, not LilyPond's.
+        let named = first
+            .music
+            .split_once(r#"<g class="note name hollow" data-n="5">"#);
+        assert!(named.is_some_and(|(_, head)| head.contains(">D</text>")));
+        assert_eq!(first.music.matches("data-n").count(), 2);
         assert!(first.music.contains("#a-0-1") && e.glyphs.contains("\"a-0-1\""));
         assert!(read(&svg, &heads, 3, "a-").is_err());
     }

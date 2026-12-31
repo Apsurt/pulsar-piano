@@ -55,9 +55,9 @@ export type Imported = { songs: SongSummary[]; errors: string[] };
 export const songs = {
   list: () => invoke<SongSummary[]>("list_songs"),
   get: (id: string) => invoke<Song>("get_song", { id }),
-  /** The song as sheet music: these tracks, with or without its lyrics. */
-  engrave: (id: string, tracks: number[], lyrics: boolean) =>
-    invoke<Engraving>("engrave_song", { id, tracks, lyrics }),
+  /** The song as sheet music: these tracks, with or without its lyrics and the notes' names. */
+  engrave: (id: string, tracks: number[], lyrics: boolean, names: boolean) =>
+    invoke<Engraving>("engrave_song", { id, tracks, lyrics, names }),
   importDialog: () => invoke<Imported>("import_songs_dialog"),
   importFiles: (paths: string[]) => invoke<Imported>("import_song_files", { paths }),
   rename: (id: string, title: string, artist: string) => invoke<SongSummary>("rename_song", { id, title, artist }),

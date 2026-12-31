@@ -14,6 +14,7 @@
     songId,
     tracks,
     lyrics,
+    names,
   }: {
     practice: Practice;
     song: Song;
@@ -21,6 +22,8 @@
     /** The tracks to write down. */
     tracks: number[];
     lyrics: boolean;
+    /** Every note's name on its head, on larger staves. */
+    names: boolean;
   } = $props();
 
   let engraving = $state.raw<Engraving | null>(null);
@@ -31,13 +34,14 @@
   $effect(() => {
     const wanted = $state.snapshot(tracks);
     const words = lyrics;
+    const named = names;
     const mine = ++latest;
     drawing = true;
     // Switching several tracks in a row draws once. (Untracked: a finished drawing mustn't start another.)
     const wait = untrack(() => engraving) ? 180 : 0;
     const timer = setTimeout(async () => {
       try {
-        const drawn = await songs.engrave(songId, wanted, words);
+        const drawn = await songs.engrave(songId, wanted, words, named);
         if (mine !== latest) return;
         engraving = drawn;
         error = null;
@@ -219,7 +223,7 @@
           {/each}
           <div class="mark from" bind:this={from}></div>
           <div class="mark to" bind:this={to}></div>
-          <div class="light" bind:this={light}></div>
+          <div class="light" class:behind={names} bind:this={light}></div>
         </div>
       {/key}
     {/if}
@@ -306,6 +310,25 @@
     filter: drop-shadow(0 0 2px var(--track)) drop-shadow(0 0 5px var(--track));
     transition: none;
   }
+  /* Names on the noteheads: dark on a filled one, in its colour inside a hollow one. */
+  .system :global(.name text) {
+    fill: #0b0b12;
+    font-family: var(--sans);
+    font-weight: 700;
+  }
+  .system :global(.name.hollow text) {
+    fill: currentColor;
+  }
+  .system :global(.name ellipse) {
+    fill: currentColor;
+  }
+  .system :global(.name.hollow ellipse) {
+    fill: #0b0b12;
+    stroke: currentColor;
+  }
+  .system :global(.name.missed:not(.hollow) text) {
+    fill: var(--snow);
+  }
   .light,
   .mark {
     position: absolute;
@@ -320,6 +343,10 @@
     border-radius: 2px;
     background: linear-gradient(transparent, var(--tint) 14%, var(--tint) 86%, transparent);
     box-shadow: 0 0 14px 1px rgba(127, 212, 255, 0.55);
+  }
+  /* So it doesn't cross out the name you're about to read. */
+  .light.behind {
+    z-index: -1;
   }
   .light::before {
     content: "";

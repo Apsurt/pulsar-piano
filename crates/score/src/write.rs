@@ -5,10 +5,10 @@ use std::fmt::Write;
 
 use pulsar_song::Song;
 
-use crate::ink::{self, Head};
+use crate::ink::{self, Head, Shape};
 use crate::meter::{Bar, QUARTER, Tick, duration, split_triplet, ticks};
 use crate::rhythm::{Grace, Note, Region};
-use crate::spelling::{key_command, pitch};
+use crate::spelling::{key_command, label, pitch};
 use crate::voices::Event;
 
 /// A staff, ready to write.
@@ -35,6 +35,8 @@ pub struct Page<'a> {
     pub names: &'a [i32],
     pub parts: &'a [Part],
     pub lyrics: bool,
+    /// Every note's name on its head, and everything larger, so the names can be read.
+    pub labels: bool,
     /// The noteheads written so far; each is drawn in the colour of its place here.
     pub heads: RefCell<Vec<Head>>,
 }
@@ -53,7 +55,7 @@ n = #(define-music-function (number note) (integer? ly:music?)
     (ink (+ BAR (if (ly:moment? when)
                     (max 0 (inexact->exact (round (* 192 (ly:moment-main when)))))
                     0)))))
-#(set-global-staff-size 20)
+#(set-global-staff-size SIZE)
 \paper {
   page-breaking = #ly:one-page-breaking
   paper-width = 250\mm
@@ -85,6 +87,7 @@ n = #(define-music-function (number note) (integer? ly:music?)
 impl Page<'_> {
     pub fn write(&self) -> String {
         let mut out = HEAD
+            .replace("SIZE", if self.labels { "29" } else { "20" })
             .replace("BAR", &ink::BAR.to_string())
             .replace("STAFF", &ink::STAFF.to_string())
             .replace("FINGER", &ink::FINGER.to_string())
@@ -315,7 +318,12 @@ impl Page<'_> {
             }
             let end = event.to.min(to);
             for (a, b) in pieces(bar, start, end, triplet, false) {
-                self.chord(out, &event.notes, a, a == event.from, false);
+                let shape = match written(b - a, triplet) / QUARTER {
+                    0..2 => Shape::Solid,
+                    2..4 => Shape::Half,
+                    _ => Shape::Whole,
+                };
+                self.chord(out, &event.notes, a, a == event.from, shape, false);
                 out.push_str(&length(b - a, triplet));
                 if a == event.from && event.rolled() {
                     out.push_str("\\arpeggio");
@@ -346,7 +354,15 @@ impl Page<'_> {
         }
     }
 
-    fn chord(&self, out: &mut String, notes: &[Note], at: Tick, first: bool, grace: bool) {
+    fn chord(
+        &self,
+        out: &mut String,
+        notes: &[Note],
+        at: Tick,
+        first: bool,
+        shape: Shape,
+        grace: bool,
+    ) {
         out.push('<');
         for (i, n) in notes.iter().enumerate() {
             let mut heads = self.heads.borrow_mut();
@@ -355,6 +371,8 @@ impl Page<'_> {
                 ids: n.ids.clone(),
                 beat: f64::from(at) / f64::from(QUARTER),
                 grace,
+                label: self.labels.then(|| label(self.names[n.ids[0]])),
+                shape,
             });
             let name = pitch(n.key, self.names[n.ids[0]]);
             let space = if i > 0 { " " } else { "" };
@@ -378,7 +396,7 @@ impl Page<'_> {
             "\\grace { "
         });
         for (i, chord) in chords.iter().enumerate() {
-            self.chord(out, chord, grace.at, true, true);
+            self.chord(out, chord, grace.at, true, Shape::Solid, true);
             out.push_str(if single { "8" } else { "16" });
             if !single && i == 0 {
                 out.push('[');
@@ -503,8 +521,13 @@ fn pieces(
         .collect()
 }
 
+/// How long it looks: in a triplet, half as long again as it sounds.
+fn written(len: Tick, triplet: Option<Region>) -> Tick {
+    if triplet.is_some() { len * 3 / 2 } else { len }
+}
+
 fn length(len: Tick, triplet: Option<Region>) -> String {
-    let len = if triplet.is_some() { len * 3 / 2 } else { len };
+    let len = written(len, triplet);
     match duration(len) {
         Some(d) => d.to_owned(),
         // Nothing should be left that no note can show, but if it is, the bar still adds up.

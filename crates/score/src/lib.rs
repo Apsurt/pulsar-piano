@@ -24,6 +24,8 @@ pub struct Options {
     /// Indexes into `Song::tracks`; tracks without notes are left out.
     pub tracks: Vec<usize>,
     pub lyrics: bool,
+    /// Every note's name on its head.
+    pub names: bool,
 }
 
 pub struct Score {
@@ -100,6 +102,7 @@ pub fn write(song: &Song, options: &Options) -> Option<Score> {
         names: &names,
         parts: &parts,
         lyrics: options.lyrics,
+        labels: options.names,
         heads: Default::default(),
     };
     Some(Score {
@@ -204,6 +207,7 @@ mod tests {
         let options = Options {
             tracks: (0..song.tracks.len()).collect(),
             lyrics: true,
+            ..Options::default()
         };
         let source = write(song, &options).unwrap().source;
         let music = source.split("\\score").nth(1).unwrap();
@@ -274,6 +278,7 @@ mod tests {
         let options = Options {
             tracks: vec![0],
             lyrics: false,
+            ..Options::default()
         };
         let line: Vec<_> = (0..16)
             .map(|i| (50 + i % 2 * 20, f64::from(i), 1.0))
@@ -287,7 +292,8 @@ mod tests {
                 &song(&notes),
                 &Options {
                     tracks: vec![],
-                    lyrics: false
+                    lyrics: false,
+                    ..Options::default()
                 }
             )
             .is_none()
